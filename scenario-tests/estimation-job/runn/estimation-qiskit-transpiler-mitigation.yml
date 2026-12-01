@@ -1,4 +1,10 @@
 desc: estimation job with Qiskit transpiler and mitigation
+vars:
+  # Theoretical <Bell| 1.5 XX + 1.2 YZ |Bell> = 1.5. The default tolerance fits a
+  # noiseless simulator; widen it on real devices (e.g. --var exp_value_tolerance:1.0)
+  # or set it to 0 to disable the range check.
+  exp_value_expected: 1.5
+  exp_value_tolerance: 0.3
 steps:
   test-estimation-job-with-qiskit-and-mitigation:
     desc: estimation job with readout error mitigation
@@ -27,3 +33,5 @@ steps:
           optimization_level: 1
         expected_transpile_result_present: true
         check_exp_value: true
+        exp_value_expected: "{{ vars.exp_value_expected }}"
+        exp_value_tolerance: "{{ vars.exp_value_tolerance }}"
