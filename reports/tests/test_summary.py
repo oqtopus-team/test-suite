@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from run_reports.config import parse_config
-from run_reports.summary import daily_success, find_incidents, success_rate, summarize
+from run_reports.summary import daily_success, find_incidents, run_interval_hours, success_rate, summarize
 
 from conftest import rec
 
@@ -103,7 +103,55 @@ def test_summary_fields_and_mttr_median():
     assert s["incidents"]["count"] == 3
     assert s["incidents"]["open"] == 1
     assert s["incidents"]["mttr_median_hours"] == 36.0
+    assert s["incidents"]["mttr_mean_hours"] == 36.0
+    assert s["incidents"]["mttr_p90_hours"] == pytest.approx(45.6)  # 24 + 0.9 * (48 - 24)
+    assert s["incidents"]["mttr_resolution_hours"] == 24.0
+    assert s["incidents"]["by_cause"]["qpu"]["mttr_p90_hours"] == pytest.approx(45.6)
+    assert s["incidents"]["by_cause"]["platform"] == {
+        "count": 0,
+        "mttr_median_hours": None,
+        "mttr_mean_hours": None,
+        "mttr_p90_hours": None,
+    }
+    assert s["incidents"]["by_environment"]["env-a"]["mttr_resolution_hours"] == 24.0
     assert s["synthetic"] is False
+
+
+def _hourly_run(hour, *statuses, env="env-a", cause="qpu"):
+    return [
+        rec(env=env, test=f"t{i}", status=s, hour=hour, cause=cause if s == "fail" else None, run_id=f"{env}-h{hour}")
+        for i, s in enumerate(statuses)
+    ]
+
+
+@pytest.mark.parametrize("interval", [1, 6, 24])
+def test_mttr_resolution_follows_run_interval(interval):
+    hours = [k * interval for k in range(6)]
+    statuses = ["pass", "fail", "fail", "pass", "fail", "pass"]
+    records = [r for h, st in zip(hours, statuses) for r in _hourly_run(h, st, "pass")]
+    s = summarize(records)
+    assert s["incidents"]["mttr_resolution_hours"] == pytest.approx(interval)
+    assert s["incidents"]["by_environment"]["env-a"]["mttr_resolution_hours"] == pytest.approx(interval)
+    # Recovery times are whole multiples of the run interval: 2 and 1 intervals.
+    assert [i.time_to_recover_hours for i in find_incidents(records)] == [2 * interval, interval]
+    assert s["incidents"]["mttr_mean_hours"] == pytest.approx(1.5 * interval)
+
+
+def test_mttr_resolution_per_environment_and_irregular_runs():
+    env_a = [r for h in (0, 6, 12, 18, 30) for r in _hourly_run(h, "pass", env="env-a")]  # gaps 6, 6, 6, 12
+    env_b = [r for h in (0, 24, 48) for r in _hourly_run(h, "pass", env="env-b")]  # gaps 24, 24
+    skipped = _hourly_run(3, "skip", env="env-a")  # skip-only runs are not counted
+    records = env_a + env_b + skipped
+    assert run_interval_hours(env_a + skipped) == 6.0
+    assert run_interval_hours(env_b) == 24.0
+    assert run_interval_hours(records) == 9.0  # median of 6, 6, 6, 12, 24, 24
+    s = summarize(records)
+    assert s["incidents"]["by_environment"]["env-a"]["mttr_resolution_hours"] == 6.0
+    assert s["incidents"]["by_environment"]["env-b"]["mttr_resolution_hours"] == 24.0
+
+
+def test_mttr_resolution_needs_two_runs():
+    assert run_interval_hours(_hourly_run(0, "pass")) is None
 
 
 def test_daily_success_per_environment():
@@ -126,3 +174,6 @@ def test_sample_summary_matches_targets(sample, example_config):
     assert 0.25 <= shares["platform"] <= 0.30
     assert 0.15 <= shares["test"] <= 0.20
     assert s["incidents"]["count"] > 0 and s["incidents"]["mttr_median_hours"] is not None
+    # One run a day: recovery times can only be whole days.
+    assert s["incidents"]["mttr_resolution_hours"] == 24.0
+    assert s["incidents"]["mttr_mean_hours"] > s["incidents"]["mttr_median_hours"]

@@ -69,36 +69,56 @@
     "count": 72,
     "open": 1,
     "mttr_median_hours": 24.0,
+    "mttr_mean_hours": 27.042,
+    "mttr_p90_hours": 24.0,
+    "mttr_resolution_hours": 24.0,
     "by_cause": {
       "qpu": {
         "count": 24,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 32.0,
+        "mttr_p90_hours": 64.8
       },
       "platform": {
         "count": 38,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 24.649,
+        "mttr_p90_hours": 24.0
       },
       "test": {
         "count": 3,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 24.0,
+        "mttr_p90_hours": 24.0
       },
       "unknown": {
         "count": 7,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 24.0,
+        "mttr_p90_hours": 24.0
       }
     },
     "by_environment": {
       "env-a": {
         "count": 21,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 28.571,
+        "mttr_p90_hours": 48.0,
+        "mttr_resolution_hours": 24.0
       },
       "env-b": {
         "count": 36,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 27.429,
+        "mttr_p90_hours": 24.0,
+        "mttr_resolution_hours": 24.0
       },
       "env-c": {
         "count": 15,
-        "mttr_median_hours": 24.0
+        "mttr_median_hours": 24.0,
+        "mttr_mean_hours": 24.0,
+        "mttr_p90_hours": 24.0,
+        "mttr_resolution_hours": 24.0
       }
     },
     "list": [

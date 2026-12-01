@@ -149,6 +149,46 @@ def _median(values: list[float]) -> float | None:
     return round(statistics.median(values), 3) if values else None
 
 
+def _mean(values: list[float]) -> float | None:
+    return round(statistics.fmean(values), 3) if values else None
+
+
+def _p90(values: list[float]) -> float | None:
+    """90th percentile with linear interpolation between data points."""
+    if not values:
+        return None
+    if len(values) == 1:
+        return round(values[0], 3)
+    return round(statistics.quantiles(values, n=10, method="inclusive")[-1], 3)
+
+
+def _mttr_stats(incidents: Iterable[Incident]) -> dict[str, float | None]:
+    ttr = [i.time_to_recover_hours for i in incidents if i.resolved_at is not None]
+    return {"mttr_median_hours": _median(ttr), "mttr_mean_hours": _mean(ttr), "mttr_p90_hours": _p90(ttr)}
+
+
+def run_interval_hours(records: Iterable[Record]) -> float | None:
+    """Typical time between consecutive runs of one environment, in hours.
+
+    This is the median of the gaps between the starts of consecutive executed
+    runs, taken over all environments. It is the resolution of every time to
+    recover: an incident is only seen to end at the next run, so recovery
+    times are multiples of the run interval. ``None`` if no environment has
+    two executed runs.
+    """
+    runs_by_env: dict[str, list[Run]] = defaultdict(list)
+    for run in group_runs(records):
+        if run.executed():
+            runs_by_env[run.environment].append(run)
+    gaps = [
+        (b.started_at - a.started_at).total_seconds() / 3600.0
+        for runs in runs_by_env.values()
+        for a, b in zip(runs, runs[1:])
+        if b.started_at > a.started_at
+    ]
+    return round(statistics.median(gaps), 3) if gaps else None
+
+
 def summarize(records: Iterable[Record], config: ReportConfig | None = None) -> dict[str, object]:
     records = list(records)
     config = config or ReportConfig()
@@ -179,20 +219,17 @@ def summarize(records: Iterable[Record], config: ReportConfig | None = None) -> 
     }
 
     incidents = find_incidents(records)
-    resolved = [i.time_to_recover_hours for i in incidents if i.resolved_at is not None]
     incidents_by_cause = {}
     for c in CAUSES:
         sub = [i for i in incidents if i.cause == c]
-        incidents_by_cause[c] = {
-            "count": len(sub),
-            "mttr_median_hours": _median([i.time_to_recover_hours for i in sub if i.resolved_at is not None]),
-        }
+        incidents_by_cause[c] = {"count": len(sub), **_mttr_stats(sub)}
     incidents_by_env = {}
     for env in envs:
         sub = [i for i in incidents if i.environment == env]
         incidents_by_env[env] = {
             "count": len(sub),
-            "mttr_median_hours": _median([i.time_to_recover_hours for i in sub if i.resolved_at is not None]),
+            **_mttr_stats(sub),
+            "mttr_resolution_hours": run_interval_hours(r for r in records if r.environment == env),
         }
 
     return {
@@ -211,7 +248,8 @@ def summarize(records: Iterable[Record], config: ReportConfig | None = None) -> 
         "incidents": {
             "count": len(incidents),
             "open": sum(1 for i in incidents if i.resolved_at is None),
-            "mttr_median_hours": _median(resolved),
+            **_mttr_stats(incidents),
+            "mttr_resolution_hours": run_interval_hours(records),
             "by_cause": incidents_by_cause,
             "by_environment": incidents_by_env,
             "list": [i.to_json() for i in incidents],

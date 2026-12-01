@@ -184,14 +184,20 @@ def make_rule(spec, records):
 - `failure_causes`: the count and share of each cause. `failure_rules`: the
   count for each rule.
 - `incidents`: the number of incidents, how many are still open, and the
-  median MTTR. These are also given per cause and per environment, followed
-  by the list of incidents.
+  MTTR as median, mean and 90th percentile (`mttr_median_hours`,
+  `mttr_mean_hours`, `mttr_p90_hours`). These are also given per cause and
+  per environment, followed by the list of incidents.
+  `mttr_resolution_hours` is the run interval estimated from the data (the
+  median gap between consecutive runs of an environment).
     - An **incident** is a stretch of runs, in one environment, that all have
       a failure with the same cause. Runs in which every test was skipped do
       not end an incident.
     - **Time to recover** is the time from the start of the first failing run
       to the start of the first later run without a failure of that cause.
-      **MTTR** is the median over the incidents that have recovered.
+      MTTR statistics use only the incidents that have recovered.
+    - **The precision of MTTR is set by the run interval.** Recovery is only
+      seen at the next run, so with one run a day every time to recover is a
+      whole number of days (`mttr_resolution_hours` = 24).
 
 Figures:
 
