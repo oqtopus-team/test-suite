@@ -26,3 +26,4 @@ steps:
         expected_transpiler_options:
           optimization_level: 1
         expected_transpile_result_present: true
+        check_exp_value: true

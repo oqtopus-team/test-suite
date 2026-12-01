@@ -44,6 +44,9 @@ Each test follows this flow:
 4.  Poll the job status using **`GET /jobs/{job_id}`** every 5 seconds.
 5.  Confirm that the job status becomes either **`succeeded` or `failed`**.
 6.  Verify that the returned Job metadata matches the expected output.
+7.  For runbooks that set `check_exp_value: true`, download `result.json` and verify that `estimation.exp_value` and `estimation.stds` are numbers.
+
+The files in `template/` are for reference only and are not used by the tests. The actual submit body is built by `runn-included/post.yml` from the runbook variables, and the job input is uploaded from `payloads/estimation.zip`.
 
 ---
 
@@ -52,7 +55,7 @@ Each test follows this flow:
 | # | Transpiler | Mitigation | Expected | Implemented | memo |
 |---|---|---|---|---|---|
 | 1 | qiskit | off | succeeded | ✅ | |
-| 2 | qiskit | on | succeeded | ✅ | pseudo_inverse |
+| 2 | qiskit | on | succeeded | ✅ | pseudo_inverse; checks that `exp_value` is numeric |
 | 3 | qiskit | off | failed | | |
 | 4 | qiskit | on | failed | | |
 | 5 | no transpiler | off | succeeded | | |

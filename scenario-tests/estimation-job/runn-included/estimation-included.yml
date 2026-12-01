@@ -16,6 +16,9 @@ vars:
   expected_transpiler_options: "{{ parent.vars.expected_transpiler_options }}"
   expected_result_present: "{{ parent.vars.expected_result_present ?? true }}"
   expected_transpile_result_present: "{{ parent.vars.expected_transpile_result_present ?? true }}"
+  # Set to true to download result.json and check that it holds a numeric
+  # expectation value (result.estimation.exp_value / stds).
+  check_exp_value: "{{ parent.vars.check_exp_value ?? false }}"
   dump_request: "{{ parent.vars.dump_request ?? false }}"
 if: included
 steps:
@@ -47,6 +50,22 @@ steps:
       && date(wait_res_body.submitted_at) <= date(wait_res_body.ready_at)
       && date(wait_res_body.ready_at) <= date(wait_res_body.running_at)
       && date(wait_res_body.running_at) <= date(wait_res_body.ended_at)
+  result-content-test:
+    # Only inspect result.json when requested and the job succeeded.
+    if: (vars.check_exp_value == true || vars.check_exp_value == 'true') && vars.expected_status == "succeeded"
+    include:
+      path: ../../runn-included/extract_archive_json.yml
+      vars:
+        archive_url: "{{ wait_res_body.job_info?.result }}"
+        json_entry: result.json
+        output_json_path: ".tmp_info/estimation_result_{{ post_res_job_id }}.json"
+    bind:
+      estimation_result_content: steps["result-content-test"].steps.read_json.stdout
+    test: |
+      estimation_result_content != null
+      && fromJSON(estimation_result_content).estimation != null
+      && type(fromJSON(estimation_result_content).estimation.exp_value) in ["float", "int"]
+      && type(fromJSON(estimation_result_content).estimation.stds) in ["float", "int"]
   transpiler-info-test:
     test: |
       wait_res_body.transpiler_info?.transpiler_lib == vars.expected_transpiler_lib
