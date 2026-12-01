@@ -67,6 +67,12 @@ export interface SamplingResult {
 export interface SamplingJobResult {
   result: SamplingResult;
   job: JobStatus;
+  /**
+   * The whole result JSON as returned, e.g. with
+   * `mitigation.details.ro_error_mitigation.raw_counts` for a
+   * readout-mitigated job.
+   */
+  full: Record<string, unknown>;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
@@ -332,20 +338,20 @@ export async function runSamplingJob(
   //   { sampling: { counts: {...}, ... }, ... }      — nested (qulacs / OQTOPUS)
   //   { "00": 500, "11": 500 }                      — bare counts object
   if (raw.counts && typeof raw.counts === 'object') {
-    return { result: raw, job };
+    return { result: raw, job, full: raw };
   }
   const sampling = raw.sampling as Record<string, unknown> | undefined;
   if (sampling?.counts && typeof sampling.counts === 'object') {
-    return { result: { counts: sampling.counts as Record<string, number> }, job };
+    return { result: { counts: sampling.counts as Record<string, number> }, job, full: raw };
   }
   // If every value is a number, treat the whole object as counts.
   const values = Object.values(raw);
   if (values.length > 0 && values.every((v) => typeof v === 'number')) {
-    return { result: { counts: raw as unknown as Record<string, number> }, job };
+    return { result: { counts: raw as unknown as Record<string, number> }, job, full: raw };
   }
   // Last resort: log and return as-is (bellFidelity will throw a clearer error).
   console.warn(`[job-runner] WARNING: result has no 'counts' field. Full result: ${JSON.stringify(raw)}`);
-  return { result: raw, job };
+  return { result: raw, job, full: raw };
 }
 
 /**
