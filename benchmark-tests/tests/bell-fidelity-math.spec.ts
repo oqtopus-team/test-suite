@@ -15,7 +15,12 @@ import {
   combineBasisMappings,
   bellStateFidelity,
   invalidCounts,
+  mitigationInfo,
+  mitigationRawCounts,
   parityExpectation,
+  parseBellMitigation,
+  scoreVariant,
+  verdictVariant,
   type BellBasis,
   type QubitPair,
 } from '../helpers/bell-fidelity';
@@ -197,5 +202,46 @@ test.describe('Bell fidelity math (unit)', () => {
       expect(() => parityExpectation(bad as Record<string, number>)).toThrow();
     }
     expect(invalidCounts({ '00': 1, '11': 1 })).toBeNull();
+  });
+
+  test('BELL_MITIGATION: default both, case-insensitive, unknown rejected', () => {
+    expect(parseBellMitigation(undefined)).toBe('both');
+    expect(parseBellMitigation('  ')).toBe('both');
+    expect(parseBellMitigation('NONE')).toBe('none');
+    expect(parseBellMitigation('pseudo_inverse')).toBe('pseudo_inverse');
+    expect(parseBellMitigation('all')).toBeNull();
+    expect(mitigationInfo('none')).toEqual({});
+    expect(mitigationInfo('both')).toEqual({ ro_error_mitigation: 'pseudo_inverse' });
+    expect(mitigationInfo('pseudo_inverse')).toEqual({ ro_error_mitigation: 'pseudo_inverse' });
+    expect(verdictVariant('both')).toBe('raw');
+    expect(verdictVariant('none')).toBe('raw');
+    expect(verdictVariant('pseudo_inverse')).toBe('mitigated');
+  });
+
+  test('raw counts are read from the mitigation details of the result', () => {
+    const raw = { '00': 475, '11': 430, '01': 48, '10': 47 };
+    const result = {
+      sampling: { counts: { '00': 524, '11': 474, '01': 0 } },
+      mitigation: { details: { ro_error_mitigation: { method: 'local_readout_mitigation', raw_counts: raw } } },
+    };
+    expect(mitigationRawCounts(result)).toEqual(raw);
+    expect(mitigationRawCounts({ sampling: { counts: { '00': 1 } } })).toBeUndefined();
+    expect(mitigationRawCounts({ sampling: {}, mitigation: null })).toBeUndefined();
+    expect(mitigationRawCounts(null)).toBeUndefined();
+  });
+
+  test('a variant is scored from its counts per basis', () => {
+    const v = scoreVariant({ ZZ: { '00': 50, '11': 50 }, XX: { '00': 50, '11': 50 }, YY: { '01': 50, '10': 50 } });
+    expect(v.error).toBeUndefined();
+    expect(v.expectations).toEqual({ zz: 1, xx: 1, yy: -1 });
+    expect(v.fidelity).toBe(1);
+
+    const missing = scoreVariant({ ZZ: { '00': 1 } });
+    expect(missing.fidelity).toBeNull();
+    expect(missing.error).toBe('no counts for XX, YY');
+
+    const bad = scoreVariant({ ZZ: { '00': 1 }, XX: { '00': -1 }, YY: { '01': 1 } });
+    expect(bad.fidelity).toBeNull();
+    expect(bad.error).toContain('XX: invalid sampling counts');
   });
 });

@@ -27,6 +27,10 @@ on:
         type: string
         required: false
         description: "Set to 'false' to report Bell pairs below bell_fidelity.min_fidelity as FAIL in the results without failing the test (no retries for low fidelity). Defaults to 'true'. Used only when test_files includes tests/bell-fidelity.spec.ts"
+      bell_mitigation:
+        type: string
+        required: false
+        description: "Bell fidelity readout error mitigation: 'both' (default) submits each basis with ro_error_mitigation=pseudo_inverse and reports the raw (unmitigated) and mitigated results of every pair from the same jobs, judging the threshold on raw; 'none' measures raw only; 'pseudo_inverse' judges the threshold on the mitigated result. Used only when test_files includes tests/bell-fidelity.spec.ts"
       test_files:
         type: string
         required: false
@@ -58,6 +62,7 @@ jobs:
       BELL_QUBIT_MODE: ${{ inputs.bell_qubit_mode || vars.BELL_QUBIT_MODE || 'physical' }}
       BELL_SHOTS: ${{ inputs.bell_shots || vars.BELL_SHOTS || '1000' }}
       BELL_ENFORCE_THRESHOLD: ${{ inputs.bell_enforce_threshold || vars.BELL_ENFORCE_THRESHOLD || 'true' }}
+      BELL_MITIGATION: ${{ inputs.bell_mitigation || vars.BELL_MITIGATION || 'both' }}
       RUN_BELL_FIDELITY: ${{ contains(inputs.test_files, 'bell-fidelity.spec.ts') }}
     steps:
       - name: Checkout

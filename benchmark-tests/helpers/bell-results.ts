@@ -19,7 +19,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { BellBasis, BellExpectations, BestCoupling, QubitPair, Topology } from './bell-fidelity';
+import type {
+  BellBasis,
+  BellExpectations,
+  BellMitigation,
+  BellVariant,
+  BellVariantName,
+  BestCoupling,
+  QubitPair,
+  Topology,
+} from './bell-fidelity';
 
 const RESULTS_DIR = join(__dirname, '..', 'results');
 const ENTRY_DIR = join(RESULTS_DIR, 'bell');
@@ -32,10 +41,14 @@ export interface QubitMapping {
   physical: number;
 }
 
-/** One measurement basis of a pair. */
+/**
+ * One measurement basis of a pair. `counts` and `expectation` are those of the
+ * verdict variant (`BellResult.verdict`); both variants are in
+ * `BellResult.raw` / `BellResult.mitigated`.
+ */
 export interface BellBasisResult {
   counts: unknown;
-  /** ⟨PP⟩ = P(even) − P(odd); `null` when the counts were rejected. */
+  /** ⟨PP⟩ = P(even) − P(odd); `null` when the counts were rejected or missing. */
   expectation: number | null;
   job_id?: string;
   /**
@@ -56,14 +69,26 @@ export interface BellResult {
   /** Shots per basis. */
   shots: number;
   /**
-   * Fidelity with |Φ+⟩, F = (1 + ⟨XX⟩ − ⟨YY⟩ + ⟨ZZ⟩) / 4; `null` when the
-   * result could not be evaluated (see `error`).
+   * Fidelity with |Φ+⟩, F = (1 + ⟨XX⟩ − ⟨YY⟩ + ⟨ZZ⟩) / 4, of the verdict
+   * variant; `null` when the result could not be evaluated (see `error`).
    */
   fidelity: number | null;
-  /** Parity expectations of the three bases; `null` with `error`. */
+  /** Parity expectations of the three bases (verdict variant); `null` with `error`. */
   expectations: BellExpectations | null;
   threshold: number;
+  /** `fidelity >= threshold` for the verdict variant. */
   pass: boolean;
+  /** `BELL_MITIGATION` of the run (absent in results written before it existed). */
+  mitigation?: BellMitigation;
+  /**
+   * Variant that `fidelity`, `expectations`, `pass` and `bases[].counts` are
+   * taken from: `raw` for `both` and `none`, `mitigated` for `pseudo_inverse`.
+   */
+  verdict?: BellVariantName;
+  /** Unmitigated result; `null` when not available (see `BellVariant.error`). */
+  raw?: BellVariant | null;
+  /** Readout-error mitigated result (`pseudo_inverse`); `null` when mitigation is off. */
+  mitigated?: BellVariant | null;
   /** Counts and expectation per measured basis. */
   bases: Partial<Record<BellBasis, BellBasisResult>>;
   qubit_mapping?: QubitMapping[];
@@ -82,6 +107,10 @@ export interface BellRun {
   pairs: string[];
   /** Shots per basis. */
   shots: number;
+  /** `BELL_MITIGATION`: which variants each pair collects. */
+  mitigation: BellMitigation;
+  /** Variant the threshold verdict uses (see `BellResult.verdict`). */
+  verdict: BellVariantName;
   selected: BestCoupling | null;
   /** Why the run could not start (device lookup failed); fails the run. */
   setup_error: string | null;
@@ -161,6 +190,13 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
   lines.push('');
   lines.push(`**Pair selection**: ${run.pair_selection}`);
   lines.push('');
+  const mitigationLabel: Record<string, string> = {
+    both: 'both (raw and `pseudo_inverse` from the same jobs; verdict on raw)',
+    none: 'none',
+    pseudo_inverse: '`pseudo_inverse` (verdict on mitigated)',
+  };
+  lines.push(`**Readout error mitigation**: ${mitigationLabel[run.mitigation ?? 'none'] ?? run.mitigation}`);
+  lines.push('');
 
   if (run.selected) {
     lines.push(
@@ -180,12 +216,6 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('> No results collected.');
   } else {
     const num = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(4));
-    lines.push(
-      '| Logical Qubit Pair | Physical Qubit Pair | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
-    );
-    lines.push(
-      '|:------------------:|:-------------------:|:----------:|:----:|:----:|:----:|:---------:|:------:|',
-    );
     // When the bases ran on different physical pairs (logical mode), show
     // each basis's pair instead of a single one.
     const physicalOf = (r: BellResult) => {
@@ -196,13 +226,61 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
         ? perBasis.map(([b, p]) => `${b}: ${p ?? 'unknown'}`).join('<br>')
         : 'unknown';
     };
-    for (const r of results) {
-      const icon = r.error ? `❌ ${r.error}` : r.pass ? '✅' : '❌';
-      const e = r.expectations;
+    const threshold = (r: BellResult) => (Number.isFinite(r.threshold) ? r.threshold : '—');
+    const icon = (r: BellResult) => (r.error ? `❌ ${r.error}` : r.pass ? '✅' : '❌');
+    // Without mitigation (or for results written before it existed) the
+    // table is one row per pair, as before.
+    const compare = (run.mitigation ?? 'none') !== 'none';
+    if (!compare) {
       lines.push(
-        `| ${r.pair} | ${physicalOf(r)} | ${num(r.fidelity)} | ` +
-          `${num(e?.zz ?? r.bases.ZZ?.expectation)} | ${num(e?.xx ?? r.bases.XX?.expectation)} | ` +
-          `${num(e?.yy ?? r.bases.YY?.expectation)} | ${Number.isFinite(r.threshold) ? r.threshold : '—'} | ${icon} |`,
+        '| Logical Qubit Pair | Physical Qubit Pair | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
+      );
+      lines.push(
+        '|:------------------:|:-------------------:|:----------:|:----:|:----:|:----:|:---------:|:------:|',
+      );
+      for (const r of results) {
+        const e = r.expectations;
+        lines.push(
+          `| ${r.pair} | ${physicalOf(r)} | ${num(r.fidelity)} | ` +
+            `${num(e?.zz ?? r.bases.ZZ?.expectation)} | ${num(e?.xx ?? r.bases.XX?.expectation)} | ` +
+            `${num(e?.yy ?? r.bases.YY?.expectation)} | ${threshold(r)} | ${icon(r)} |`,
+        );
+      }
+    } else {
+      // One row per variant: the verdict row carries the result, the other
+      // row is for comparison only.
+      lines.push(
+        '| Logical Qubit Pair | Physical Qubit Pair | Readout Mitigation | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
+      );
+      lines.push(
+        '|:------------------:|:-------------------:|:------------------:|:----------:|:----:|:----:|:----:|:---------:|:------:|',
+      );
+      const verdict = run.verdict;
+      for (const r of results) {
+        for (const name of ['raw', 'mitigated'] as const) {
+          const v = r[name];
+          const label = name === 'raw' ? 'none (raw)' : 'pseudo_inverse';
+          const isVerdict = name === (r.verdict ?? verdict);
+          const result = isVerdict
+            ? icon(r)
+            : v?.error
+              ? `— (${v.error})`
+              : v == null
+                ? '— (not available)'
+                : '— (not judged)';
+          const e = v?.expectations;
+          lines.push(
+            `| ${r.pair} | ${physicalOf(r)} | ${label} | ${num(v?.fidelity)} | ` +
+              `${num(e?.zz)} | ${num(e?.xx)} | ${num(e?.yy)} | ` +
+              `${isVerdict ? threshold(r) : '—'} | ${result} |`,
+          );
+        }
+      }
+      lines.push('');
+      lines.push(
+        `The threshold verdict uses the **${verdict === 'raw' ? 'unmitigated (raw)' : 'mitigated'}** result. ` +
+          'Mitigated counts come from the same jobs (`mitigation_info: {"ro_error_mitigation": "pseudo_inverse"}`); ' +
+          'the raw counts are the ones oqtopus-engine keeps under `mitigation.details.ro_error_mitigation.raw_counts`.',
       );
     }
     lines.push('');
@@ -210,8 +288,6 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('');
     lines.push('<details><summary>Counts per basis</summary>');
     lines.push('');
-    lines.push('| Logical Qubit Pair | ZZ | XX | YY |');
-    lines.push('|:------------------:|:--:|:--:|:--:|');
     const fmt = (c: unknown) =>
       c != null && typeof c === 'object' && !Array.isArray(c)
         ? Object.entries(c as Record<string, unknown>)
@@ -221,10 +297,26 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
         : c === undefined
           ? '—'
           : JSON.stringify(c);
-    for (const r of results) {
-      lines.push(
-        `| ${r.pair} | ${fmt(r.bases.ZZ?.counts)} | ${fmt(r.bases.XX?.counts)} | ${fmt(r.bases.YY?.counts)} |`,
-      );
+    if (!compare) {
+      lines.push('| Logical Qubit Pair | ZZ | XX | YY |');
+      lines.push('|:------------------:|:--:|:--:|:--:|');
+      for (const r of results) {
+        lines.push(
+          `| ${r.pair} | ${fmt(r.bases.ZZ?.counts)} | ${fmt(r.bases.XX?.counts)} | ${fmt(r.bases.YY?.counts)} |`,
+        );
+      }
+    } else {
+      lines.push('| Logical Qubit Pair | Readout Mitigation | ZZ | XX | YY |');
+      lines.push('|:------------------:|:------------------:|:--:|:--:|:--:|');
+      for (const r of results) {
+        for (const name of ['raw', 'mitigated'] as const) {
+          const c = r[name]?.counts ?? {};
+          lines.push(
+            `| ${r.pair} | ${name === 'raw' ? 'none (raw)' : 'pseudo_inverse'} | ` +
+              `${fmt(c.ZZ)} | ${fmt(c.XX)} | ${fmt(c.YY)} |`,
+          );
+        }
+      }
     }
     lines.push('');
     lines.push('</details>');
