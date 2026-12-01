@@ -22,6 +22,8 @@ build:
     pre_build:
       - mkdir -p docs/scenario-tests/asset
       - cp -r scenario-tests/asset/* docs/scenario-tests/asset/
+      - mkdir -p docs/reports/asset
+      - cp -r reports/asset/* docs/reports/asset/
     build:
       html:
         - UV_PROJECT_ENVIRONMENT="${READTHEDOCS_VIRTUALENV_PATH}" uv run mkdocs build --site-dir "$READTHEDOCS_OUTPUT/html"

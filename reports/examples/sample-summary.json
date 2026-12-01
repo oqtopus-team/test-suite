@@ -1,0 +1,755 @@
+{
+  "synthetic": true,
+  "period": {
+    "start": "2026-01-01T15:00:00Z",
+    "end": "2026-03-31T15:14:00Z"
+  },
+  "runs": 270,
+  "test_executions": 10080,
+  "status_counts": {
+    "pass": 9379,
+    "fail": 341,
+    "skip": 360
+  },
+  "success_rate": 0.9649,
+  "environments": {
+    "env-a": {
+      "display_name": "Environment A",
+      "runs": 90,
+      "pass": 2558,
+      "fail": 142,
+      "skip": 90,
+      "success_rate": 0.9474
+    },
+    "env-b": {
+      "display_name": "Environment B",
+      "runs": 90,
+      "pass": 4149,
+      "fail": 171,
+      "skip": 180,
+      "success_rate": 0.9604
+    },
+    "env-c": {
+      "display_name": "Environment C",
+      "runs": 90,
+      "pass": 2672,
+      "fail": 28,
+      "skip": 90,
+      "success_rate": 0.9896
+    }
+  },
+  "failure_causes": {
+    "qpu": {
+      "count": 186,
+      "share": 0.5455
+    },
+    "platform": {
+      "count": 95,
+      "share": 0.2786
+    },
+    "test": {
+      "count": 52,
+      "share": 0.1525
+    },
+    "unknown": {
+      "count": 8,
+      "share": 0.0235
+    }
+  },
+  "failure_rules": {
+    "no-rule-matched": 8,
+    "platform-http-5xx": 72,
+    "platform-ui-only-failure": 23,
+    "qpu-device-unavailable": 162,
+    "qpu-job-failed-on-device": 11,
+    "qpu-passes-on-simulator": 13,
+    "test-fails-in-all-environments": 52
+  },
+  "incidents": {
+    "count": 72,
+    "open": 1,
+    "mttr_median_hours": 24.0,
+    "by_cause": {
+      "qpu": {
+        "count": 24,
+        "mttr_median_hours": 24.0
+      },
+      "platform": {
+        "count": 38,
+        "mttr_median_hours": 24.0
+      },
+      "test": {
+        "count": 3,
+        "mttr_median_hours": 24.0
+      },
+      "unknown": {
+        "count": 7,
+        "mttr_median_hours": 24.0
+      }
+    },
+    "by_environment": {
+      "env-a": {
+        "count": 21,
+        "mttr_median_hours": 24.0
+      },
+      "env-b": {
+        "count": 36,
+        "mttr_median_hours": 24.0
+      },
+      "env-c": {
+        "count": 15,
+        "mttr_median_hours": 24.0
+      }
+    },
+    "list": [
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-01T15:07:00Z",
+        "resolved_at": "2026-01-03T15:07:00Z",
+        "time_to_recover_hours": 48.0,
+        "failed_runs": 2,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-b",
+        "cause": "unknown",
+        "started_at": "2026-01-01T15:07:00Z",
+        "resolved_at": "2026-01-02T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-02T15:14:00Z",
+        "resolved_at": "2026-01-03T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-01-03T15:07:00Z",
+        "resolved_at": "2026-01-04T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-01-04T15:00:00Z",
+        "resolved_at": "2026-01-06T15:00:00Z",
+        "time_to_recover_hours": 48.0,
+        "failed_runs": 2,
+        "failed_tests": 54
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-05T15:07:00Z",
+        "resolved_at": "2026-01-06T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "unknown",
+        "started_at": "2026-01-05T15:07:00Z",
+        "resolved_at": "2026-01-06T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-01-08T15:07:00Z",
+        "resolved_at": "2026-01-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-08T15:07:00Z",
+        "resolved_at": "2026-01-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-01-10T15:00:00Z",
+        "resolved_at": "2026-01-11T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-10T15:14:00Z",
+        "resolved_at": "2026-01-11T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-11T15:07:00Z",
+        "resolved_at": "2026-01-12T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-01-12T15:00:00Z",
+        "resolved_at": "2026-01-13T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-12T15:14:00Z",
+        "resolved_at": "2026-01-13T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-14T15:14:00Z",
+        "resolved_at": "2026-01-15T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-01-17T15:00:00Z",
+        "resolved_at": "2026-01-19T15:00:00Z",
+        "time_to_recover_hours": 48.0,
+        "failed_runs": 2,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-19T15:07:00Z",
+        "resolved_at": "2026-01-20T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-20T15:14:00Z",
+        "resolved_at": "2026-01-21T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-01-21T15:00:00Z",
+        "resolved_at": "2026-01-22T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-21T15:07:00Z",
+        "resolved_at": "2026-01-22T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-01-22T15:14:00Z",
+        "resolved_at": "2026-01-23T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-01-23T15:00:00Z",
+        "resolved_at": "2026-01-24T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-01-26T15:07:00Z",
+        "resolved_at": "2026-01-27T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "test",
+        "started_at": "2026-01-28T15:00:00Z",
+        "resolved_at": "2026-01-29T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 13
+      },
+      {
+        "environment": "env-b",
+        "cause": "test",
+        "started_at": "2026-01-28T15:07:00Z",
+        "resolved_at": "2026-01-29T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 26
+      },
+      {
+        "environment": "env-c",
+        "cause": "test",
+        "started_at": "2026-01-28T15:14:00Z",
+        "resolved_at": "2026-01-29T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 13
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-01-30T15:00:00Z",
+        "resolved_at": "2026-01-31T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-02-02T15:07:00Z",
+        "resolved_at": "2026-02-03T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-02-04T15:07:00Z",
+        "resolved_at": "2026-02-05T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-02-05T15:00:00Z",
+        "resolved_at": "2026-02-06T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-02-06T15:07:00Z",
+        "resolved_at": "2026-02-07T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-02-07T15:00:00Z",
+        "resolved_at": "2026-02-08T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-02-07T15:14:00Z",
+        "resolved_at": "2026-02-08T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-02-08T15:07:00Z",
+        "resolved_at": "2026-02-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-02-08T15:07:00Z",
+        "resolved_at": "2026-02-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "unknown",
+        "started_at": "2026-02-08T15:07:00Z",
+        "resolved_at": "2026-02-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-02-09T15:00:00Z",
+        "resolved_at": "2026-02-10T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-02-10T15:07:00Z",
+        "resolved_at": "2026-02-11T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-02-10T15:07:00Z",
+        "resolved_at": "2026-02-13T15:07:00Z",
+        "time_to_recover_hours": 72.0,
+        "failed_runs": 3,
+        "failed_tests": 54
+      },
+      {
+        "environment": "env-b",
+        "cause": "unknown",
+        "started_at": "2026-02-11T15:07:00Z",
+        "resolved_at": "2026-02-12T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-02-15T15:00:00Z",
+        "resolved_at": "2026-02-16T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-02-17T15:14:00Z",
+        "resolved_at": "2026-02-18T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-02-18T15:00:00Z",
+        "resolved_at": "2026-02-19T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-02-18T15:07:00Z",
+        "resolved_at": "2026-02-19T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-02-19T15:14:00Z",
+        "resolved_at": "2026-02-20T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-02-22T15:07:00Z",
+        "resolved_at": "2026-02-23T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-02-23T15:07:00Z",
+        "resolved_at": "2026-02-24T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-02-27T15:00:00Z",
+        "resolved_at": "2026-02-28T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-02-27T15:14:00Z",
+        "resolved_at": "2026-02-28T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "unknown",
+        "started_at": "2026-02-28T15:14:00Z",
+        "resolved_at": "2026-03-01T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-03-02T15:00:00Z",
+        "resolved_at": "2026-03-03T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-03-03T15:07:00Z",
+        "resolved_at": "2026-03-06T15:07:00Z",
+        "time_to_recover_hours": 72.0,
+        "failed_runs": 3,
+        "failed_tests": 55
+      },
+      {
+        "environment": "env-b",
+        "cause": "unknown",
+        "started_at": "2026-03-03T15:07:00Z",
+        "resolved_at": "2026-03-04T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-03-07T15:07:00Z",
+        "resolved_at": "2026-03-08T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-08T15:07:00Z",
+        "resolved_at": "2026-03-09T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-03-09T15:07:00Z",
+        "resolved_at": "2026-03-10T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-03-11T15:00:00Z",
+        "resolved_at": "2026-03-12T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-12T15:07:00Z",
+        "resolved_at": "2026-03-13T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-03-13T15:07:00Z",
+        "resolved_at": "2026-03-14T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-03-13T15:14:00Z",
+        "resolved_at": "2026-03-14T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "qpu",
+        "started_at": "2026-03-14T15:00:00Z",
+        "resolved_at": "2026-03-17T15:00:00Z",
+        "time_to_recover_hours": 72.0,
+        "failed_runs": 3,
+        "failed_tests": 54
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-17T15:07:00Z",
+        "resolved_at": "2026-03-18T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-03-18T15:14:00Z",
+        "resolved_at": "2026-03-19T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "qpu",
+        "started_at": "2026-03-19T15:07:00Z",
+        "resolved_at": "2026-03-20T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-03-21T15:00:00Z",
+        "resolved_at": "2026-03-22T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "unknown",
+        "started_at": "2026-03-21T15:00:00Z",
+        "resolved_at": "2026-03-22T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-24T15:07:00Z",
+        "resolved_at": "2026-03-25T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-03-27T15:00:00Z",
+        "resolved_at": "2026-03-28T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-28T15:07:00Z",
+        "resolved_at": "2026-03-29T15:07:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-a",
+        "cause": "platform",
+        "started_at": "2026-03-30T15:00:00Z",
+        "resolved_at": "2026-03-31T15:00:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 2
+      },
+      {
+        "environment": "env-c",
+        "cause": "platform",
+        "started_at": "2026-03-30T15:14:00Z",
+        "resolved_at": "2026-03-31T15:14:00Z",
+        "time_to_recover_hours": 24.0,
+        "failed_runs": 1,
+        "failed_tests": 1
+      },
+      {
+        "environment": "env-b",
+        "cause": "platform",
+        "started_at": "2026-03-31T15:07:00Z",
+        "resolved_at": null,
+        "time_to_recover_hours": null,
+        "failed_runs": 1,
+        "failed_tests": 1
+      }
+    ]
+  }
+}

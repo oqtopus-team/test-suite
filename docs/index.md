@@ -18,6 +18,7 @@ and long-term stability of the OQTOPUS platform.
 
 - **[Scenario Tests](scenario-tests/README.md)** - Scenario tests for quantum job execution using runn framework
 - **[Endurance Test](endurance-test/README.md)** - Endurance tests for long-term stability of the OQTOPUS platform
+- **[Test Run Reports](reports/README.md)** - Cross-run, cross-environment reports of test results with failure-cause classification
 
 ## Developer Guidelines
 

@@ -27,6 +27,7 @@ The [`scheduled-tests.yml`](.github/workflows/scheduled-tests.yml) workflow ("Al
 - **[endurance-test/](endurance-test/README.md)** - Endurance tests for long-term stability of the OQTOPUS platform
 - **[e2e/](e2e/README.md)** - Browser-based end-to-end tests for the OQTOPUS frontend using Playwright
 - **[benchmark-tests/](benchmark-tests/README.md)** - Playwright-based benchmarks of the target device's calibration quality (error rates, calibration freshness), plus an opt-in Bell pair fidelity measurement
+- **[reports/](reports/README.md)** - Cross-run, cross-environment reports of test results: failure-cause classification, success rates, incidents and MTTR, with synthetic sample data
 
 ## Developer Guidelines
 

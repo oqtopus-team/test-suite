@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "seed": 20260101,
+  "events": [
+    {
+      "kind": "outage",
+      "environment": "env-a",
+      "backend": null,
+      "first_day": "2026-01-04",
+      "last_day": "2026-01-05"
+    },
+    {
+      "kind": "test-change",
+      "environment": null,
+      "backend": null,
+      "first_day": "2026-01-28",
+      "last_day": "2026-01-28"
+    },
+    {
+      "kind": "maintenance",
+      "environment": "env-b",
+      "backend": "superconducting",
+      "first_day": "2026-02-10",
+      "last_day": "2026-02-12"
+    },
+    {
+      "kind": "maintenance",
+      "environment": "env-b",
+      "backend": "superconducting",
+      "first_day": "2026-03-03",
+      "last_day": "2026-03-05"
+    },
+    {
+      "kind": "maintenance",
+      "environment": "env-a",
+      "backend": "superconducting",
+      "first_day": "2026-03-14",
+      "last_day": "2026-03-16"
+    }
+  ]
+}
