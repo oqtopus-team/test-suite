@@ -3,6 +3,9 @@
 .venv
 /site/
 /docs/scenario-tests/asset/
+/docs/reports/asset/
+/reports/out/
+/reports/environments.yaml
 /profiles/*.env
 !/profiles/example.env
 

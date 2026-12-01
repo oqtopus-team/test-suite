@@ -1,0 +1,60 @@
+# Default failure-cause rules.
+#
+# Rules are evaluated top to bottom for every `fail` record and the first match
+# wins. The matching rule's `name` is written to the `failure_rule` column so
+# every decision can be traced. Copy this file and pass it with `--rules` to
+# change or extend the rules; see docs/reports for the available rule types.
+rules:
+  # --- Explicit signals in the failure message --------------------------------
+  - name: qpu-device-unavailable
+    type: pattern
+    cause: qpu
+    patterns:
+      - '(?i)device (status[:=] ?)?(is )?(offline|maintenance|unavailable)'
+      - '(?i)\bstatus[:=] ?(offline|maintenance)\b'
+  - name: qpu-job-failed-on-device
+    type: pattern
+    cause: qpu
+    patterns:
+      - '(?i)job (failed|timed out) on (the )?device'
+      - '(?i)timed out waiting for (the )?device'
+  - name: platform-http-5xx
+    type: pattern
+    cause: platform
+    patterns:
+      - '\bHTTP 5\d\d\b'
+  - name: platform-auth-failure
+    type: pattern
+    cause: platform
+    patterns:
+      - '\bHTTP 40[13]\b'
+      - '(?i)authentication failed|unauthori[sz]ed|invalid token'
+  - name: platform-unexpected-schema
+    type: pattern
+    cause: platform
+    patterns:
+      - '(?i)(response )?schema (mismatch|validation failed)'
+      - '(?i)unexpected response (schema|body|shape)'
+
+  # --- Correlations across records ------------------------------------------
+  # The same test fails in every environment on the same day: most likely a
+  # change on the test side.
+  - name: test-fails-in-all-environments
+    type: same_test_all_environments
+    cause: test
+    window_hours: 24
+    min_environments: 2
+  # The test fails on a device but passes on a simulator on the same day.
+  # Only for layers that actually submit jobs to the backend.
+  - name: qpu-passes-on-simulator
+    type: passes_on_reference_backend
+    cause: qpu
+    layers: [scenario, benchmark]
+    reference_backends: [simulator]
+    window_hours: 24
+  # A UI test fails while every API scenario of the same run passed.
+  - name: platform-ui-only-failure
+    type: ui_only_failure
+    cause: platform
+    ui_layers: [e2e]
+    api_layers: [scenario]

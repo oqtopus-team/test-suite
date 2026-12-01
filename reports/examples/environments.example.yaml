@@ -1,0 +1,24 @@
+# Fictional environments for the sample data and the documentation.
+#
+# Copy this file to reports/environments.yaml (git-ignored) and describe your
+# own environments there. `id` is the value used in the `environment` column,
+# `display_name` is used in figure labels and legends, and `backends` lists the
+# values allowed in the `backend` column for that environment.
+environments:
+  - id: env-a
+    display_name: "Environment A"
+    backends: [superconducting]
+  - id: env-b
+    display_name: "Environment B"
+    backends: [superconducting, trapped_ion]
+  - id: env-c
+    display_name: "Environment C"
+    backends: [simulator]
+
+# Optional: override the colour of a failure cause (defaults are colour-blind
+# safe Okabe-Ito colours).
+# cause_colors:
+#   qpu: "#0072B2"
+#   platform: "#E69F00"
+#   test: "#D55E00"
+#   unknown: "#999999"

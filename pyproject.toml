@@ -7,6 +7,9 @@ license = "Apache-2.0"
 authors = [{ name = "oqtopus-team", email = "oqtopus-team@googlegroups.com" }]
 requires-python = ">=3.10"
 
+[project.scripts]
+reports = "run_reports.cli:main"
+
 [project.urls]
 documentation = "https://oqtopus-test-suite.readthedocs.io/"
 repository = "https://github.com/oqtopus-team/test-suite"
@@ -18,6 +21,21 @@ docs = [
     "mkdocs-include-markdown-plugin>=7.3.0",
     "pymarkdownlnt>=0.9.39",
 ]
+reports = [
+    "matplotlib>=3.9",
+    "pyyaml>=6.0",
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["reports/src/run_reports"]
+
+[tool.pytest.ini_options]
+testpaths = ["reports/tests"]
 
 [tool.uv]
 exclude-newer = "1 week"
