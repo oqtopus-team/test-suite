@@ -1,4 +1,11 @@
-import { test, expect, type Page, type Request, type Response } from '@playwright/test';
+import {
+  test,
+  expect,
+  type Locator,
+  type Page,
+  type Request,
+  type Response,
+} from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { requireBaseURL } from '../../helpers/env';
 import { STORAGE_STATE } from '../../helpers/storage';
@@ -35,8 +42,10 @@ import { STORAGE_STATE } from '../../helpers/storage';
  * success a screenshot per color scheme is attached instead.
  *
  * The `error detection` tests at the bottom feed broken responses to the real
- * page with `page.route` to prove these indicators still match, so a Swagger
- * UI upgrade that renames them cannot make the main test pass silently.
+ * page with `page.route` and run the same `runApiDocsCheck` as the main test.
+ * They require it to fail and to leave the annotations and screenshot above,
+ * so a Swagger UI upgrade that renames the indicators, or a regression in
+ * the reporting, cannot make the main test pass silently.
  */
 
 const OPENAPI_URL = /\/static_assets\/openapi\.yaml(?:[?#]|$)/;
@@ -51,14 +60,31 @@ const ERROR_INDICATORS = [
 
 const INFO_TITLE = '.swagger-ui .information-container .info .title';
 
-// The individual waits below are bounded so they add up to well under the
-// test budget: a stuck step fails on its own wait (and the report says
-// which), instead of on the generic test timeout, which would also cut the
-// failure reporting in `finally` short.
+// Time budget. `runApiDocsCheck` fixes a deadline when it starts and derives
+// every wait (navigation, rendering, each operation's click and checks) from
+// the time left before it, capped per step. A stuck step therefore fails on
+// its own wait with a message naming it, never on the generic test timeout,
+// and `CHECK_BUDGET_MS` stays below `TEST_TIMEOUT_MS` so the failure
+// reporting in `finally` always has time to run.
 const TEST_TIMEOUT_MS = 90_000;
+const CHECK_BUDGET_MS = 75_000;
 const NAVIGATION_TIMEOUT_MS = 20_000;
 const RENDER_TIMEOUT_MS = 20_000;
 const OPERATION_TIMEOUT_MS = 5_000;
+
+/** Per-step timeouts derived from one deadline. */
+class Deadline {
+  private readonly end = Date.now() + CHECK_BUDGET_MS;
+
+  /** Timeout for the next wait: `cap`, or less if the budget runs out first. */
+  timeout(cap: number, step: string): number {
+    const left = this.end - Date.now();
+    if (left <= 0) {
+      throw new Error(`API docs check ran out of its ${CHECK_BUDGET_MS} ms budget before: ${step}`);
+    }
+    return Math.min(cap, left);
+  }
+}
 
 interface SpecFetch {
   url: string;
@@ -141,7 +167,7 @@ async function collectSwaggerErrors(page: Page): Promise<string[]> {
   return [...errors];
 }
 
-/** Annotations that describe a failed load, as written to the report. */
+/** Annotations that describe a failed check, as written to the report. */
 function failureAnnotations(errors: string[], fetchSummary: string) {
   return [
     ...errors.map((description) => ({ type: 'swagger-ui error', description })),
@@ -150,19 +176,132 @@ function failureAnnotations(errors: string[], fetchSummary: string) {
 }
 
 /** Open `/howto` and wait until Swagger UI shows the definition or an error. */
-async function openApiDocs(page: Page): Promise<void> {
-  await page.goto('/howto', { timeout: NAVIGATION_TIMEOUT_MS });
+async function openApiDocs(page: Page, deadline: Deadline): Promise<void> {
+  await page.goto('/howto', { timeout: deadline.timeout(NAVIGATION_TIMEOUT_MS, 'opening /howto') });
   await expect(page).not.toHaveURL(/login/i);
-  await expect(page.locator('.swagger-ui')).toBeVisible({ timeout: RENDER_TIMEOUT_MS });
+  await expect(page.locator('.swagger-ui')).toBeVisible({
+    timeout: deadline.timeout(RENDER_TIMEOUT_MS, 'Swagger UI rendering'),
+  });
   await expect(
     page.locator([INFO_TITLE, ...ERROR_INDICATORS].join(', ')).first(),
-  ).toBeVisible({ timeout: RENDER_TIMEOUT_MS });
+    'Swagger UI shows neither the API definition nor an error',
+  ).toBeVisible({ timeout: deadline.timeout(RENDER_TIMEOUT_MS, 'the API definition loading') });
 }
 
 /** Fail if Swagger UI shows any error; `stage` says when it was checked. */
 async function expectNoSwaggerErrors(page: Page, stage: string): Promise<void> {
   const errors = await collectSwaggerErrors(page);
   expect(errors, `Swagger UI shows an error ${stage}`).toEqual([]);
+}
+
+/** "GET /devices"-style label of an operation, for failure messages. */
+async function operationLabel(operation: Locator, index: number): Promise<string> {
+  const text = async (selector: string) =>
+    (await operation.locator(selector).first().innerText({ timeout: 1_000 }).catch(() => '?')).trim();
+  return `operation #${index + 1} ${await text('.opblock-summary-method')} ${await text(
+    '.opblock-summary-path',
+  )}`;
+}
+
+/** Expand every operation and check that it shows parameters and responses. */
+async function expandAllOperations(page: Page, deadline: Deadline): Promise<void> {
+  const operations = page.locator('.swagger-ui .opblock');
+  await expect(operations.first(), 'no operation is listed').toBeVisible({
+    timeout: deadline.timeout(OPERATION_TIMEOUT_MS, 'the operation list'),
+  });
+  for (const [i, operation] of (await operations.all()).entries()) {
+    const label = await operationLabel(operation, i);
+    const wait = (what: string) => ({
+      timeout: deadline.timeout(OPERATION_TIMEOUT_MS, `${label}: ${what}`),
+    });
+    try {
+      await operation.locator('.opblock-summary-control').first().click(wait('expand'));
+    } catch (e) {
+      throw new Error(`${label}: could not be expanded: ${(e as Error).message}`);
+    }
+    const body = operation.locator('.opblock-body');
+    await expect(body.locator('.parameters-container'), `${label}: parameters`).toBeVisible(
+      wait('parameters'),
+    );
+    await expect(body.locator('.responses-wrapper'), `${label}: responses`).toBeVisible(
+      wait('responses'),
+    );
+    await expect(
+      body.locator('.responses-table .response').first(),
+      `${label}: response rows`,
+    ).toBeVisible(wait('response rows'));
+  }
+}
+
+/**
+ * The whole API docs check for one color scheme. Throws on the first problem.
+ * Whatever happens it attaches `openapi-fetch-<scheme>.txt` and a screenshot
+ * (`api-docs-<scheme>.png` on success, `swagger-ui-error-<scheme>.png` on
+ * failure); on failure it also records the Swagger UI errors and the fetch
+ * summary as annotations. The error detection tests run this same function.
+ */
+async function runApiDocsCheck(page: Page, scheme: 'light' | 'dark'): Promise<void> {
+  const deadline = new Deadline();
+
+  // The app picks its theme from localStorage first and only falls back to
+  // prefers-color-scheme, and the saved login state may already carry a
+  // theme. Pin both so this run really exercises `scheme`.
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.addInitScript((theme) => {
+    window.localStorage.setItem('theme', theme);
+  }, scheme);
+
+  const specFetches = trackSpecFetches(page);
+  let passed = false;
+  try {
+    await openApiDocs(page, deadline);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')), {
+        message: `the page is not in ${scheme} mode`,
+        timeout: deadline.timeout(OPERATION_TIMEOUT_MS, 'the color scheme'),
+      })
+      .toBe(scheme === 'dark');
+
+    await expectNoSwaggerErrors(page, 'after loading the definition');
+
+    // The definition itself was fetched successfully.
+    expect(
+      specFetches.some((f) => f.status === 200),
+      `openapi.yaml was not served with 200:\n${describeFetches(specFetches)}`,
+    ).toBe(true);
+
+    // Title and API version from `info` are shown.
+    const title = page.locator(INFO_TITLE);
+    await expect(title).not.toHaveText(/^\s*$/);
+    await expect(title.locator('small pre').first()).toHaveText(/\S/);
+
+    // Expanding is what makes Swagger UI resolve each operation's `$ref`s, so
+    // check for errors again once every operation is open.
+    await expandAllOperations(page, deadline);
+    await expectNoSwaggerErrors(page, 'after expanding every operation');
+    passed = true;
+  } finally {
+    // Runs on success and on any failure above, so the report always says
+    // what openapi.yaml returned and what was on screen. Each step is
+    // guarded so a closed page cannot hide the original failure.
+    await settleFetchBodies(specFetches);
+    const fetchSummary = describeFetches(specFetches);
+    await test.info().attach(`openapi-fetch-${scheme}.txt`, {
+      body: fetchSummary,
+      contentType: 'text/plain',
+    });
+    if (!passed) {
+      const errors = await collectSwaggerErrors(page).catch(() => [] as string[]);
+      test.info().annotations.push(...failureAnnotations(errors, fetchSummary));
+    }
+    const screenshot = await page.screenshot({ fullPage: true }).catch(() => undefined);
+    if (screenshot) {
+      await test.info().attach(
+        passed ? `api-docs-${scheme}.png` : `swagger-ui-error-${scheme}.png`,
+        { body: screenshot, contentType: 'image/png' },
+      );
+    }
+  }
 }
 
 // Skip in a hook rather than in the test body: the `page` fixture loads the
@@ -179,81 +318,7 @@ const colorSchemes = ['light', 'dark'] as const;
 for (const scheme of colorSchemes) {
   test(`API docs (Swagger UI) render without errors in ${scheme} mode`, async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT_MS);
-
-    // The app picks its theme from localStorage first and only falls back to
-    // prefers-color-scheme, and the saved login state may already carry a
-    // theme. Pin both so this run really exercises `scheme`.
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.addInitScript((theme) => {
-      window.localStorage.setItem('theme', theme);
-    }, scheme);
-
-    const specFetches = trackSpecFetches(page);
-    let passed = false;
-    try {
-      await openApiDocs(page);
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')), {
-          timeout: OPERATION_TIMEOUT_MS,
-        })
-        .toBe(scheme === 'dark');
-
-      await expectNoSwaggerErrors(page, 'after loading the definition');
-
-      // The definition itself was fetched successfully.
-      expect(
-        specFetches.some((f) => f.status === 200),
-        `openapi.yaml was not served with 200:\n${describeFetches(specFetches)}`,
-      ).toBe(true);
-
-      // Title and API version from `info` are shown.
-      const title = page.locator(INFO_TITLE);
-      await expect(title).not.toHaveText(/^\s*$/);
-      await expect(title.locator('small pre').first()).toHaveText(/\S/);
-
-      // At least one operation is listed. Expand every operation — this is
-      // what makes Swagger UI resolve their `$ref`s — and check that each one
-      // shows its parameters and responses.
-      const operations = page.locator('.swagger-ui .opblock');
-      await expect(operations.first()).toBeVisible();
-      for (const operation of await operations.all()) {
-        await operation.locator('.opblock-summary-control').first().click();
-        const body = operation.locator('.opblock-body');
-        await expect(body.locator('.parameters-container')).toBeVisible({
-          timeout: OPERATION_TIMEOUT_MS,
-        });
-        await expect(body.locator('.responses-wrapper')).toBeVisible({
-          timeout: OPERATION_TIMEOUT_MS,
-        });
-        await expect(body.locator('.responses-table .response').first()).toBeVisible({
-          timeout: OPERATION_TIMEOUT_MS,
-        });
-      }
-
-      await expectNoSwaggerErrors(page, 'after expanding every operation');
-      passed = true;
-    } finally {
-      // Runs on success and on any failure above, so the report always says
-      // what openapi.yaml returned and what was on screen. Each step is
-      // guarded so a closed page cannot hide the original failure.
-      await settleFetchBodies(specFetches);
-      const fetchSummary = describeFetches(specFetches);
-      await test.info().attach(`openapi-fetch-${scheme}.txt`, {
-        body: fetchSummary,
-        contentType: 'text/plain',
-      });
-      if (!passed) {
-        const errors = await collectSwaggerErrors(page).catch(() => [] as string[]);
-        test.info().annotations.push(...failureAnnotations(errors, fetchSummary));
-      }
-      const screenshot = await page.screenshot({ fullPage: true }).catch(() => undefined);
-      if (screenshot) {
-        await test.info().attach(
-          passed ? `api-docs-${scheme}.png` : `swagger-ui-error-${scheme}.png`,
-          { body: screenshot, contentType: 'image/png' },
-        );
-      }
-    }
+    await runApiDocsCheck(page, scheme);
   });
 }
 
@@ -279,68 +344,101 @@ paths:
                 $ref: '#/components/schemas/DoesNotExist'
 `;
 
-const errorCases = [
+type BrokenResponse =
+  | { kind: 'fulfill'; status: number; contentType: string; body: string }
+  | { kind: 'abort' };
+
+const errorCases: {
+  name: string;
+  response: BrokenResponse;
+  /** Expected Swagger UI error text (one `swagger-ui error` annotation). */
+  error: RegExp;
+  /** Expected request outcome in the `openapi.yaml fetch` annotation. */
+  fetch: RegExp;
+}[] = [
   {
     name: '404',
-    response: { status: 404, contentType: 'text/plain', body: 'Not Found' },
-    expected: /Fetch error.*Not Found/,
+    response: { kind: 'fulfill', status: 404, contentType: 'text/plain', body: 'Not Found' },
+    error: /Fetch error.*Not Found/,
+    fetch: /-> 404/,
   },
   {
     name: '403',
     response: {
+      kind: 'fulfill',
       status: 403,
       contentType: 'application/xml',
       body: '<Error><Code>AccessDenied</Code></Error>',
     },
-    expected: /Fetch error.*Forbidden/,
+    error: /Fetch error.*Forbidden/,
+    fetch: /-> 403/,
+  },
+  {
+    name: 'network failure',
+    response: { kind: 'abort' },
+    error: /Fetch error.*Failed to fetch/,
+    fetch: /-> failed \(.+\)/,
   },
   {
     name: 'HTML served with 200',
     response: {
+      kind: 'fulfill',
       status: 200,
       contentType: 'text/html',
       body: '<!doctype html><html><body></body></html>',
     },
-    expected: /Unable to render this definition/,
+    error: /Unable to render this definition/,
+    fetch: /-> 200/,
   },
   {
     name: 'empty body served with 200',
-    response: { status: 200, contentType: 'application/yaml', body: '' },
-    expected: /No API definition provided/,
+    response: { kind: 'fulfill', status: 200, contentType: 'application/yaml', body: '' },
+    error: /No API definition provided/,
+    fetch: /-> 200/,
   },
   {
+    // Loads cleanly; only the check after expanding every operation can
+    // catch this one.
     name: 'broken $ref (shown after expanding)',
-    response: { status: 200, contentType: 'application/yaml', body: BROKEN_REF_DEFINITION },
-    expected: /Resolver error/,
-    expand: true,
+    response: {
+      kind: 'fulfill',
+      status: 200,
+      contentType: 'application/yaml',
+      body: BROKEN_REF_DEFINITION,
+    },
+    error: /Resolver error/,
+    fetch: /-> 200/,
   },
-] as const;
+];
 
 test.describe('API docs error detection', () => {
   for (const c of errorCases) {
     test(`detects a broken openapi.yaml: ${c.name}`, async ({ page }) => {
       test.setTimeout(TEST_TIMEOUT_MS);
-      await page.route(OPENAPI_ROUTE, (route) => route.fulfill(c.response));
-      const specFetches = trackSpecFetches(page);
+      const { response } = c;
+      await page.route(OPENAPI_ROUTE, (route) =>
+        response.kind === 'abort'
+          ? route.abort('failed')
+          : route.fulfill({
+              status: response.status,
+              contentType: response.contentType,
+              body: response.body,
+            }),
+      );
 
-      await openApiDocs(page);
-      if ('expand' in c && c.expand) {
-        await page.locator('.swagger-ui .opblock .opblock-summary-control').first().click();
-        await expect(page.locator('.swagger-ui .errors-wrapper .error-wrapper').first()).toBeVisible({
-          timeout: OPERATION_TIMEOUT_MS,
-        });
-      }
+      // The real check must fail on its own ...
+      await expect(runApiDocsCheck(page, 'light')).rejects.toThrow();
 
-      const errors = await collectSwaggerErrors(page);
-      expect(errors.join('\n')).toMatch(c.expected);
-
-      // The same annotations the main test writes on failure carry the error
-      // and the request status.
-      await settleFetchBodies(specFetches);
-      const annotations = failureAnnotations(errors, describeFetches(specFetches));
-      expect(annotations.filter((a) => a.type === 'swagger-ui error')).not.toHaveLength(0);
-      expect(annotations.find((a) => a.type === 'openapi.yaml fetch')?.description).toContain(
-        `-> ${c.response.status}`,
+      // ... and leave the same report a real failure would.
+      const annotations = test.info().annotations;
+      expect(
+        annotations.filter((a) => a.type === 'swagger-ui error').map((a) => a.description),
+      ).toContainEqual(expect.stringMatching(c.error));
+      expect(annotations.find((a) => a.type === 'openapi.yaml fetch')?.description).toMatch(
+        c.fetch,
+      );
+      expect(test.info().attachments.map((a) => a.name)).toEqual(
+        expect.arrayContaining(['openapi-fetch-light.txt', 'swagger-ui-error-light.png']),
       );
     });
   }
