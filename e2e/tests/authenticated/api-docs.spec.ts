@@ -161,7 +161,11 @@ async function collectSwaggerErrors(page: Page): Promise<string[]> {
   for (const selector of ERROR_INDICATORS) {
     for (const el of await page.locator(selector).all()) {
       if (!(await el.isVisible())) continue;
-      errors.add((await el.innerText()).replace(/\s+/g, ' ').trim());
+      // Bounded: if the element goes away between the two calls, innerText
+      // would otherwise wait for the rest of the test. Skip it instead.
+      const text = await el.innerText({ timeout: 1_000 }).catch(() => null);
+      if (text === null) continue;
+      errors.add(text.replace(/\s+/g, ' ').trim());
     }
   }
   return [...errors];
@@ -214,8 +218,11 @@ async function expandAllOperations(page: Page, deadline: Deadline): Promise<void
     const wait = (what: string) => ({
       timeout: deadline.timeout(OPERATION_TIMEOUT_MS, `${label}: ${what}`),
     });
+    // Taken outside the try so a budget overrun is reported as such, not as
+    // a failure to expand.
+    const opts = wait('expand');
     try {
-      await operation.locator('.opblock-summary-control').first().click(wait('expand'));
+      await operation.locator('.opblock-summary-control').first().click(opts);
     } catch (e) {
       throw new Error(`${label}: could not be expanded: ${(e as Error).message}`);
     }
