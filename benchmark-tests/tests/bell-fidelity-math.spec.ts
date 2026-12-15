@@ -14,8 +14,11 @@ import {
   bellCircuit,
   combineBasisMappings,
   bellStateFidelity,
+  DEFAULT_LOGICAL_OPTIMIZATION_LEVEL,
   invalidCounts,
+  logicalTranspilerInfo,
   parityExpectation,
+  parseOptimizationLevel,
   type BellBasis,
   type QubitPair,
 } from '../helpers/bell-fidelity';
@@ -197,5 +200,21 @@ test.describe('Bell fidelity math (unit)', () => {
       expect(() => parityExpectation(bad as Record<string, number>)).toThrow();
     }
     expect(invalidCounts({ '00': 1, '11': 1 })).toBeNull();
+  });
+
+  test('logical mode sends an explicit qiskit optimization level (not the trivial-layout default)', () => {
+    expect(DEFAULT_LOGICAL_OPTIMIZATION_LEVEL).toBeGreaterThanOrEqual(2);
+    expect(parseOptimizationLevel(undefined)).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    expect(parseOptimizationLevel('  ')).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    for (const v of ['0', '1', '2', '3', ' 3 ']) {
+      expect(parseOptimizationLevel(v)).toEqual({ level: Number(v.trim()) });
+    }
+    for (const v of ['4', '-1', '1.5', 'high']) {
+      expect(parseOptimizationLevel(v).error).toContain('BELL_OPTIMIZATION_LEVEL');
+    }
+    expect(logicalTranspilerInfo(2)).toEqual({
+      transpiler_lib: 'qiskit',
+      transpiler_options: { optimization_level: 2 },
+    });
   });
 });

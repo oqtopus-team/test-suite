@@ -21,6 +21,11 @@
  *                        physical: gates target physical qubits directly (transpiler disabled)
  *                        logical:  transpiler maps logical → physical qubits
  *   BELL_SHOTS        — shots per basis (default: 1000)
+ *   BELL_OPTIMIZATION_LEVEL — Qiskit optimization_level for logical mode
+ *                        (0–3, default: 2). Logical jobs send it explicitly:
+ *                        an empty transpiler_info takes the engine default
+ *                        (level 1), which keeps the trivial layout so the
+ *                        physical pair always equals the logical pair.
  *   BELL_ENFORCE_THRESHOLD — "false" records whether each pair passes
  *                        `bell_fidelity.min_fidelity` but does not fail the test
  *                        (so low fidelity is not retried). Anything else,
@@ -52,6 +57,8 @@ import {
   bellStateFidelity,
   bestCoupling,
   invalidCounts,
+  logicalTranspilerInfo,
+  parseOptimizationLevel,
   checkPairsAgainstCouplings,
   directedCouplings,
   extractTopology,
@@ -88,6 +95,10 @@ const USE_PHYSICAL = QUBIT_MODE === 'physical' && DEVICE_ID !== 'qulacs';
 const MANUAL = !AUTO && QUBIT_PAIRS_RAW.trim() !== '';
 const MANUAL_PARSE = MANUAL ? parseManualPairs(QUBIT_PAIRS_RAW) : { pairs: [] as QubitPair[] };
 const PAIR_SELECTION = AUTO ? 'auto' : `manual (${QUBIT_PAIRS_RAW.trim()})`;
+// Logical mode transpiles with an explicit optimization level (see
+// DEFAULT_LOGICAL_OPTIMIZATION_LEVEL); an invalid value fails the run.
+const OPT_LEVEL = parseOptimizationLevel(process.env.BELL_OPTIMIZATION_LEVEL);
+const LOGICAL_OPT_LEVEL = QUBIT_MODE === 'logical' ? OPT_LEVEL.level ?? null : null;
 
 // Shared state: set by beforeAll, checked by each test. A failed test
 // restarts the worker and beforeAll runs again, so these are recomputed.
@@ -178,7 +189,14 @@ function measuredPhysicalQubits(qasm: string): (number | undefined)[] {
 
 /** Build submission params for a Bell fidelity measurement. */
 function submitParams(pair: QubitPair, basis: BellBasis): SubmitParams {
-  const transpiler_info = USE_PHYSICAL ? { transpiler_lib: null } : {};
+  // Physical mode skips the transpiler. Logical mode names the transpiler and
+  // its level: `{}` would take the engine default (level 1), whose trivial
+  // layout maps each logical qubit to the same-numbered physical qubit.
+  const transpiler_info = USE_PHYSICAL
+    ? { transpiler_lib: null }
+    : LOGICAL_OPT_LEVEL != null
+      ? logicalTranspilerInfo(LOGICAL_OPT_LEVEL)
+      : {};
 
   return {
     name: `bell-fidelity-${pair[0]}-${pair[1]}-${basis.toLowerCase()}`,
@@ -213,9 +231,13 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
   // run the requested measurement.
   test.beforeAll(async () => {
     console.log(`[bell] Pair selection: ${PAIR_SELECTION}`);
+    if (LOGICAL_OPT_LEVEL != null) {
+      console.log(`[bell] logical mode: transpiler qiskit, optimization_level=${LOGICAL_OPT_LEVEL}`);
+    }
     if (pairError) console.error(`[bell] qubit pair check failed: ${pairError}`);
     const ctx = await request.newContext();
     try {
+      if (QUBIT_MODE === 'logical' && OPT_LEVEL.error) throw new Error(OPT_LEVEL.error);
       await inspectDevice(ctx);
     } catch (e) {
       setupError = e instanceof Error ? e.message : String(e);
@@ -229,6 +251,7 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         pair_selection: PAIR_SELECTION,
         pairs: (selected ? [selected.pair] : pairs).map(([c, t]) => `${c}-${t}`),
         shots: SHOTS,
+        optimization_level: LOGICAL_OPT_LEVEL,
         selected,
         setup_error: setupError || null,
         pair_error: pairError || null,

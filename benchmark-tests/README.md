@@ -132,6 +132,16 @@ its own:
   shown as `unknown` (and left off the qubit map) with a warning, instead of
   reusing the logical indices.
 
+Logical-mode jobs are submitted with an explicit transpiler,
+`{"transpiler_lib": "qiskit", "transpiler_options": {"optimization_level": N}}`,
+where N is `BELL_OPTIMIZATION_LEVEL` (default `2`). An empty `transpiler_info`
+would take the engine default, `optimization_level: 1`, and at level 1 Qiskit
+keeps the trivial layout (logical qubit n on physical qubit n) whenever it
+already fits the coupling map — so an adjacent pair such as `0-1` always ran on
+physical `0-1`, however poor that coupling was. Levels 2 and 3 pick the
+placement with the lowest calibrated error (VF2Layout), so the physical pair is
+chosen by the transpiler. The level is shown in the Job Summary.
+
 To pin the placement of all three bases, use manual pairs in physical mode
 (`BELL_QUBIT_MODE=physical`), where the requested pair runs untranspiled.
 
@@ -140,6 +150,7 @@ To pin the placement of all three bases, use manual pairs in physical mode
 | `BELL_QUBIT_PAIRS` | `auto`, or manual `control-target` pairs | (unset: the spec is skipped) |
 | `BELL_QUBIT_MODE` | `physical` or `logical` (manual only) | `physical` |
 | `BELL_SHOTS` | Shots per basis (each pair runs 3 jobs) | `1000` |
+| `BELL_OPTIMIZATION_LEVEL` | Qiskit `optimization_level` (0–3) for logical mode. `0`/`1` keep the trivial layout when it fits, so the physical pair equals the logical pair; an invalid value fails the run | `2` |
 | `BELL_ENFORCE_THRESHOLD` | `false`: a pair below `bell_fidelity.min_fidelity` is still marked FAIL in the results, but the test does not fail (and is not retried). Workflow input `bell_enforce_threshold` | `true` |
 
 ### How fidelity is measured

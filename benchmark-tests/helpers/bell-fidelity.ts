@@ -190,6 +190,51 @@ export function combineBasisMappings(
   return { perBasis };
 }
 
+// ── Transpiler settings (logical mode) ─────────────────────────────
+
+/**
+ * Default Qiskit `optimization_level` for logical-mode jobs.
+ *
+ * A job submitted with an empty `transpiler_info` gets the engine default
+ * (`qiskit`, `optimization_level: 1`). At level 1 Qiskit keeps the trivial
+ * layout (logical qubit n → physical qubit n) whenever it already satisfies
+ * the coupling map, so a Bell pair such as `0-1` always ran on physical `0-1`
+ * no matter how poor that coupling was — logical and physical pairs were
+ * always the same. Levels 2 and 3 run VF2Layout first, which picks the
+ * placement with the lowest calibrated error, so the transpiler actually
+ * chooses the physical pair.
+ */
+export const DEFAULT_LOGICAL_OPTIMIZATION_LEVEL = 2;
+
+/**
+ * Parse `BELL_OPTIMIZATION_LEVEL`: an integer 0–3, or empty/unset for
+ * `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`. Returns the level, or the reason the
+ * value is rejected.
+ */
+export function parseOptimizationLevel(
+  value: string | undefined,
+): { level: number; error?: undefined } | { level?: undefined; error: string } {
+  const v = (value ?? '').trim();
+  if (v === '') return { level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL };
+  if (!/^[0-3]$/.test(v)) {
+    return { error: `BELL_OPTIMIZATION_LEVEL must be 0, 1, 2 or 3, got ${JSON.stringify(value)}` };
+  }
+  return { level: Number(v) };
+}
+
+/**
+ * `transpiler_info` for a logical-mode job: Qiskit with an explicit
+ * `optimization_level`, instead of `{}` (which silently takes the engine
+ * default and, at level 1, the trivial layout — see
+ * `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`).
+ */
+export function logicalTranspilerInfo(level: number): {
+  transpiler_lib: 'qiskit';
+  transpiler_options: { optimization_level: number };
+} {
+  return { transpiler_lib: 'qiskit', transpiler_options: { optimization_level: level } };
+}
+
 // ── Configuration parsing ──────────────────────────────────────────
 
 export type QubitPair = [number, number];
