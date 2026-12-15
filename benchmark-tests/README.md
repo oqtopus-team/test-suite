@@ -128,19 +128,29 @@ its own:
   expectations were measured on different hardware, so F describes no single
   pair. The pair **fails**, F is not computed (`—`), and the summary lists the
   physical pair of each basis with the reason.
-- Some bases return no usable mapping and the known ones agree: the pair is
+- Some bases return no usable mapping: on a real device the pair **fails**
+  the same way (F is not computed, the reason names the bases without a
+  mapping), since it cannot be confirmed that the three bases measured one
+  pair. On the `qulacs` simulator, when the known mappings agree, the pair is
   shown as `unknown` (and left off the qubit map) with a warning, instead of
   reusing the logical indices.
 
-Logical-mode jobs are submitted with an explicit transpiler,
-`{"transpiler_lib": "qiskit", "transpiler_options": {"optimization_level": N}}`,
+Logical-mode jobs on a real device are submitted with an explicit transpiler,
+`{"transpiler_lib": "qiskit", "transpiler_options": {"optimization_level": N, "seed_transpiler": 1234}}`,
 where N is `BELL_OPTIMIZATION_LEVEL` (default `2`). An empty `transpiler_info`
 would take the engine default, `optimization_level: 1`, and at level 1 Qiskit
 keeps the trivial layout (logical qubit n on physical qubit n) whenever it
 already fits the coupling map — so an adjacent pair such as `0-1` always ran on
-physical `0-1`, however poor that coupling was. Levels 2 and 3 pick the
-placement with the lowest calibrated error (VF2Layout), so the physical pair is
-chosen by the transpiler. The level is shown in the Job Summary.
+physical `0-1`, however poor that coupling was. At levels 2 and 3, VF2Layout
+scores the candidate placements it finds by their estimated error (from the
+calibration data) and picks one. Under some conditions it falls back to other
+layout passes, and when the trivial layout scores best the physical pair is
+still the same as the logical pair: the pair is no longer *always* the same,
+but it is not guaranteed to differ. The fixed `seed_transpiler` keeps the
+three basis jobs, which are transpiled separately, from landing on different
+placements by chance. The level is shown in the Job Summary. The `qulacs`
+simulator keeps the empty `transpiler_info` and ignores
+`BELL_OPTIMIZATION_LEVEL`.
 
 To pin the placement of all three bases, use manual pairs in physical mode
 (`BELL_QUBIT_MODE=physical`), where the requested pair runs untranspiled.
@@ -150,7 +160,7 @@ To pin the placement of all three bases, use manual pairs in physical mode
 | `BELL_QUBIT_PAIRS` | `auto`, or manual `control-target` pairs | (unset: the spec is skipped) |
 | `BELL_QUBIT_MODE` | `physical` or `logical` (manual only) | `physical` |
 | `BELL_SHOTS` | Shots per basis (each pair runs 3 jobs) | `1000` |
-| `BELL_OPTIMIZATION_LEVEL` | Qiskit `optimization_level` (0–3) for logical mode. `0`/`1` keep the trivial layout when it fits, so the physical pair equals the logical pair; an invalid value fails the run | `2` |
+| `BELL_OPTIMIZATION_LEVEL` | Qiskit `optimization_level` (0–3) for logical mode on a real device (ignored on `qulacs`). `0`/`1` keep the trivial layout when it fits, so the physical pair equals the logical pair; an invalid value fails the run | `2` |
 | `BELL_ENFORCE_THRESHOLD` | `false`: a pair below `bell_fidelity.min_fidelity` is still marked FAIL in the results, but the test does not fail (and is not retried). Workflow input `bell_enforce_threshold` | `true` |
 
 ### How fidelity is measured

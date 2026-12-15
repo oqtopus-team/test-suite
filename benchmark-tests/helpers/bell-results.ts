@@ -83,8 +83,9 @@ export interface BellRun {
   /** Shots per basis. */
   shots: number;
   /**
-   * Qiskit `optimization_level` sent with logical-mode jobs; `null` when the
-   * jobs are not transpiled with an explicit level (physical mode).
+   * Qiskit `optimization_level` sent with logical-mode jobs on a real device;
+   * `null` when the jobs are not transpiled with an explicit level (physical
+   * mode, or the `qulacs` simulator).
    */
   optimization_level?: number | null;
   selected: BestCoupling | null;
