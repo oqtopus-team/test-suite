@@ -9,6 +9,16 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  aggregateBellResults,
+  buildPairResult,
+  recordBellResult,
+  recordBellRun,
+  type BellResult,
+} from '../helpers/bell-results';
 import {
   BELL_BASES,
   bellCircuit,
@@ -329,5 +339,70 @@ test.describe('Bell fidelity math (unit)', () => {
     expect(partial.raw?.pass).toBeNull();
     expect(partial.raw?.counts).toEqual({ ZZ: MIXED });
     expect(partial.raw?.error).toBe('no counts for XX, YY');
+  });
+
+  /**
+   * Record one evaluated pair into a temporary results directory and return
+   * the pair entry of the generated `bell-fidelity.json`.
+   */
+  function generatedPair(
+    vc: VariantCounts,
+    { mismatch = false, extraErrors = [] as string[] } = {},
+  ): BellResult {
+    const dir = mkdtempSync(join(tmpdir(), 'bell-results-'));
+    try {
+      recordBellRun(
+        {
+          device: 'mock', qubit_mode: 'logical', pair_selection: 'manual (0-1)', pairs: ['0-1'],
+          shots: 100, mitigation: 'both', verdict: 'raw', selected: null, setup_error: null,
+          pair_error: null, skip_reason: null, available_pairs: [], topology: null,
+        },
+        dir,
+      );
+      const ev = evaluatePair('both', vc, 0.5);
+      const errors = [...ev.errors, ...extraErrors];
+      recordBellResult(
+        buildPairResult({
+          pair: '0-1', physical_pair: null, shots: 100, threshold: 0.5, mitigation: 'both',
+          ev, errors, mismatch, bases: {}, retry: 0,
+        }),
+        dir,
+      );
+      aggregateBellResults(dir);
+      const json = JSON.parse(readFileSync(join(dir, 'bell-fidelity.json'), 'utf-8'));
+      return json.results[0] as BellResult;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('JSON: pair fields keep a valid raw result when mitigated counts are missing', () => {
+    // both, raw F = 1.00 (threshold 0.50), mitigated XX counts missing.
+    const r = generatedPair({ raw: { ...IDEAL }, mitigated: { ZZ: IDEAL.ZZ, YY: IDEAL.YY } });
+    expect(r.error).toBe('mitigated: no counts for XX');
+    expect(r.fidelity).toBe(1);
+    expect(r.expectations).toEqual({ zz: 1, xx: 1, yy: -1 });
+    expect(r.pass).toBe(true);
+    expect(r.raw?.pass).toBe(true);
+    expect(r.mitigated?.fidelity).toBeNull();
+    expect(r.mitigated?.pass).toBeNull();
+    expect(r.mitigated?.error).toBe('no counts for XX');
+  });
+
+  test('JSON: a physical mapping mismatch leaves the pair fields empty and pass false', () => {
+    const mismatch = 'bases ran on different physical pairs: ZZ: 1-2, XX: 4-5, YY: 1-2';
+    const r = generatedPair({ raw: { ...IDEAL }, mitigated: { ...IDEAL } }, { mismatch: true, extraErrors: [mismatch] });
+    expect(r.error).toBe(mismatch);
+    expect(r.fidelity).toBeNull();
+    expect(r.expectations).toBeNull();
+    expect(r.pass).toBe(false);
+  });
+
+  test('JSON: a pair without errors has no error key and raw pair fields', () => {
+    const r = generatedPair({ raw: { ZZ: MIXED, XX: MIXED, YY: MIXED }, mitigated: { ...IDEAL } });
+    expect('error' in r).toBe(false);
+    expect(r.fidelity).toBe(0.25);
+    expect(r.pass).toBe(false);
+    expect(r.mitigated?.pass).toBe(true);
   });
 });

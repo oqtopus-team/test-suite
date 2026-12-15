@@ -260,7 +260,9 @@ enforced**, and is not retried away silently: the reason is recorded as the
 pair's `error` and in that variant's `error`. With `both`, this covers a job
 whose result has no `raw_counts` (an engine or Mitigator that does not expose
 mitigation details; use `BELL_MITIGATION=none` on such an engine) and a job
-without mitigated counts. Mitigated counts are integers truncated by the
+without mitigated counts. The pair's `fidelity` / `expectations` / `pass` still show the raw result
+when raw was computed (only a physical mapping mismatch in logical mode
+empties them, with `pass: false`). Mitigated counts are integers truncated by the
 engine, so their total can be slightly below `BELL_SHOTS`; expectations are
 normalised by the actual total.
 

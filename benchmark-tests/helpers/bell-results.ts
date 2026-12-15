@@ -26,15 +26,26 @@ import type {
   BellVariant,
   BellVariantName,
   BestCoupling,
+  PairEvaluation,
   QubitPair,
   Topology,
 } from './bell-fidelity';
 
 const RESULTS_DIR = join(__dirname, '..', 'results');
-const ENTRY_DIR = join(RESULTS_DIR, 'bell');
-const RUN_PATH = join(ENTRY_DIR, '_run.json');
-const RESULT_JSON = join(RESULTS_DIR, 'bell-fidelity.json');
-const RESULT_SUMMARY = join(RESULTS_DIR, 'bell-fidelity-summary.md');
+
+/**
+ * Files under a results directory (`results/` by default; unit tests pass a
+ * temporary one so they never touch a real run's results).
+ */
+function paths(dir: string) {
+  const entries = join(dir, 'bell');
+  return {
+    entries,
+    run: join(entries, '_run.json'),
+    json: join(dir, 'bell-fidelity.json'),
+    summary: join(dir, 'bell-fidelity-summary.md'),
+  };
+}
 
 export interface QubitMapping {
   logical: number;
@@ -122,34 +133,85 @@ export interface BellRun {
   topology: Topology | null;
 }
 
+/** What `buildPairResult` needs besides the evaluation. */
+export interface PairResultInput {
+  pair: string;
+  physical_pair: string | null;
+  shots: number;
+  threshold: number;
+  mitigation: BellMitigation;
+  ev: PairEvaluation;
+  /** Why the pair fails (required variant missing, mapping mismatch, ...). */
+  errors: string[];
+  /**
+   * The bases ran on different physical pairs (logical mode), so the raw F
+   * describes no single pair and the pair fields are left empty.
+   */
+  mismatch: boolean;
+  bases: Partial<Record<BellBasis, BellBasisResult>>;
+  qubit_mapping?: QubitMapping[];
+  retry: number;
+}
+
+/**
+ * The recorded result of a pair whose jobs all finished. The pair fields
+ * (`fidelity`, `expectations`, `pass`) are the raw result whenever raw was
+ * computed — also when the pair fails for another reason (e.g. missing
+ * mitigated counts), which `error` and the test outcome report. Only a
+ * mapping mismatch empties them (`pass: false`).
+ */
+export function buildPairResult(input: PairResultInput): BellResult {
+  const { ev, mismatch, errors } = input;
+  return {
+    pair: input.pair,
+    physical_pair: input.physical_pair,
+    shots: input.shots,
+    fidelity: mismatch ? null : ev.fidelity,
+    expectations: mismatch ? null : ev.expectations,
+    threshold: input.threshold,
+    pass: mismatch ? false : ev.pass,
+    mitigation: input.mitigation,
+    verdict: ev.verdict,
+    raw: ev.raw,
+    mitigated: ev.mitigated,
+    bases: input.bases,
+    qubit_mapping: input.qubit_mapping,
+    ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
+    retry: input.retry,
+  };
+}
+
 /** Record (or replace) the run context. */
-export function recordBellRun(run: BellRun): void {
-  mkdirSync(ENTRY_DIR, { recursive: true });
-  writeFileSync(RUN_PATH, `${JSON.stringify(run, null, 2)}\n`);
+export function recordBellRun(run: BellRun, dir = RESULTS_DIR): void {
+  const p = paths(dir);
+  mkdirSync(p.entries, { recursive: true });
+  writeFileSync(p.run, `${JSON.stringify(run, null, 2)}\n`);
 }
 
 /** Record (or replace on retry) the result for a single pair. */
-export function recordBellResult(result: BellResult): void {
-  mkdirSync(ENTRY_DIR, { recursive: true });
+export function recordBellResult(result: BellResult, dir = RESULTS_DIR): void {
+  const p = paths(dir);
+  mkdirSync(p.entries, { recursive: true });
   writeFileSync(
-    join(ENTRY_DIR, `pair-${result.pair}.json`),
+    join(p.entries, `pair-${result.pair}.json`),
     `${JSON.stringify(result, null, 2)}\n`,
   );
 }
 
 /** Drop entries and outputs left over from a previous run. */
-export function clearBellResults(): void {
-  rmSync(ENTRY_DIR, { recursive: true, force: true });
-  rmSync(RESULT_JSON, { force: true });
-  rmSync(RESULT_SUMMARY, { force: true });
+export function clearBellResults(dir = RESULTS_DIR): void {
+  const p = paths(dir);
+  rmSync(p.entries, { recursive: true, force: true });
+  rmSync(p.json, { force: true });
+  rmSync(p.summary, { force: true });
 }
 
 /** Read the per-pair entries in the order they were requested. */
-function readResults(run: BellRun): BellResult[] {
+function readResults(run: BellRun, entryDir: string): BellResult[] {
   const order = run.pairs;
-  const files = readdirSync(ENTRY_DIR).filter((f) => f.startsWith('pair-') && f.endsWith('.json'));
+  const files = readdirSync(entryDir).filter((f) => f.startsWith('pair-') && f.endsWith('.json'));
   const results = files.map(
-    (f) => JSON.parse(readFileSync(join(ENTRY_DIR, f), 'utf-8')) as BellResult,
+    (f) => JSON.parse(readFileSync(join(entryDir, f), 'utf-8')) as BellResult,
   );
   // A requested pair without any result file (its test never started, e.g.
   // the run was interrupted) is shown as missing rather than dropped. Pairs
@@ -330,11 +392,12 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
  * Merge the run context and per-pair entries into `bell-fidelity.json` and
  * `bell-fidelity-summary.md`; no-op when the Bell spec did not run.
  */
-export function aggregateBellResults(): void {
-  if (!existsSync(RUN_PATH)) return;
-  const run = JSON.parse(readFileSync(RUN_PATH, 'utf-8')) as BellRun;
-  const results = readResults(run);
-  writeFileSync(RESULT_JSON, `${JSON.stringify({ ...run, results }, null, 2)}\n`);
-  writeFileSync(RESULT_SUMMARY, renderSummary(run, results));
+export function aggregateBellResults(dir = RESULTS_DIR): void {
+  const p = paths(dir);
+  if (!existsSync(p.run)) return;
+  const run = JSON.parse(readFileSync(p.run, 'utf-8')) as BellRun;
+  const results = readResults(run, p.entries);
+  writeFileSync(p.json, `${JSON.stringify({ ...run, results }, null, 2)}\n`);
+  writeFileSync(p.summary, renderSummary(run, results));
 }
 

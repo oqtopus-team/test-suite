@@ -82,6 +82,7 @@ import {
   type QubitPair,
 } from '../helpers/bell-fidelity';
 import {
+  buildPairResult,
   recordBellResult,
   recordBellRun,
   type BellBasisResult,
@@ -530,49 +531,27 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
           console.warn(`[bell] pair=${label} ${name}: not scored (${v.error})`);
         }
       }
-      const common = {
-        mitigation: MITIGATION,
-        verdict: ev.verdict,
-        raw: ev.raw,
-        mitigated: ev.mitigated,
-      };
-
-      if (errors.length > 0) {
-        // The pair fails; the raw values stay in the pair fields when raw
-        // was computed, unless the bases ran on different physical pairs
-        // (then F describes no single pair).
-        const error = errors.join('; ');
-        record({
-          pair: label,
-          physical_pair,
-          shots: SHOTS,
-          fidelity: mismatch ? null : ev.fidelity,
-          expectations: mismatch ? null : ev.expectations,
-          threshold,
-          pass: false,
-          ...common,
-          bases,
-          qubit_mapping,
-          error,
-          retry: test.info().retry,
-        });
-        throw new Error(`Bell result for ${QUBIT_MODE} qubits ${label}: ${error}`);
-      }
-
-      // Persist per pair (a retry replaces it); global teardown aggregates.
-      record({
+      // Pair fields stay raw whenever raw was computed, also when the pair
+      // fails for another reason (see buildPairResult).
+      const result = buildPairResult({
         pair: label,
         physical_pair,
         shots: SHOTS,
-        fidelity: ev.fidelity,
-        expectations: ev.expectations,
         threshold,
-        pass: ev.pass,
-        ...common,
+        mitigation: MITIGATION,
+        ev,
+        errors,
+        mismatch,
         bases,
         qubit_mapping,
         retry: test.info().retry,
       });
+      // Persist per pair (a retry replaces it); global teardown aggregates.
+      record(result);
+      if (result.error) {
+        throw new Error(`Bell result for ${QUBIT_MODE} qubits ${label}: ${result.error}`);
+      }
+
       // The verdict variant is required by the mode, so it was scored.
       const verdictFidelity = ev[ev.verdict]!.fidelity!;
       const verdictPass = ev[ev.verdict]!.pass!;
