@@ -18,7 +18,7 @@ on:
       bell_qubit_mode:
         type: string
         required: false
-        description: "Bell fidelity mode for manual pairs: 'physical' (default) disables the transpiler and emits native rz/sx/cx gates; 'logical' uses the default transpiler. Ignored for 'auto'. Used only when test_files includes tests/bell-fidelity.spec.ts"
+        description: "Bell fidelity mode for manual pairs: 'physical' (default) disables the transpiler and emits native rz/sx/cx gates; 'logical' transpiles with Qiskit on a real device, sending an explicit optimization_level (BELL_OPTIMIZATION_LEVEL, default 2) and a fixed seed_transpiler; qulacs keeps the engine default (empty transpiler_info) as before. Ignored for 'auto'. Used only when test_files includes tests/bell-fidelity.spec.ts"
       bell_shots:
         type: string
         required: false
