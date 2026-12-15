@@ -82,6 +82,11 @@ export interface BellRun {
   pairs: string[];
   /** Shots per basis. */
   shots: number;
+  /**
+   * Qiskit `optimization_level` sent with logical-mode jobs; `null` when the
+   * jobs are not transpiled with an explicit level (physical mode).
+   */
+  optimization_level?: number | null;
   selected: BestCoupling | null;
   /** Why the run could not start (device lookup failed); fails the run. */
   setup_error: string | null;
@@ -156,7 +161,8 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
   lines.push('## Bell Pair Fidelity Results');
   lines.push('');
   lines.push(
-    `**Device**: \`${run.device}\` | **Qubit mode**: ${run.qubit_mode} | **Shots**: ${run.shots} per basis (ZZ, XX, YY)`,
+    `**Device**: \`${run.device}\` | **Qubit mode**: ${run.qubit_mode} | **Shots**: ${run.shots} per basis (ZZ, XX, YY)` +
+      (run.optimization_level != null ? ` | **Transpiler**: qiskit, optimization_level=${run.optimization_level}` : ''),
   );
   lines.push('');
   lines.push(`**Pair selection**: ${run.pair_selection}`);
