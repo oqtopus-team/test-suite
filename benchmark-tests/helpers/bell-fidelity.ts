@@ -160,18 +160,29 @@ export interface PairMapping {
  * - `mismatch`: at least two bases report different physical pairs, so the
  *   three expectations were measured on different hardware and F describes
  *   no single pair — the caller fails the pair with this reason.
- * - neither: some bases have no usable mapping and the known ones agree; the
- *   physical pair is unknown but not contradictory.
+ * - `incomplete` (only with `requireAll`): some bases have no usable mapping,
+ *   so it cannot be shown that all three measured the same pair — the caller
+ *   fails the pair with this reason.
+ * - none of these: some bases have no usable mapping and the known ones
+ *   agree; the physical pair is unknown but not contradictory.
  * `perBasis` gives each basis's physical pair (`control-target`) or `null`.
  */
 export interface CombinedMapping {
   mapping?: PairMapping[];
   mismatch?: string;
+  incomplete?: string;
   perBasis: Record<BellBasis, string | null>;
 }
 
+/**
+ * Combine the per-basis mappings. With `requireAll` (logical mode on a real
+ * device, where the transpiler picks the placement of each basis job), a
+ * basis without a mapping is an error rather than an unknown pair: F is only
+ * meaningful once all three bases are known to share one physical pair.
+ */
 export function combineBasisMappings(
   mappings: Partial<Record<BellBasis, PairMapping[] | undefined>>,
+  { requireAll = false }: { requireAll?: boolean } = {},
 ): CombinedMapping {
   const perBasis = Object.fromEntries(
     BELL_BASES.map((b) => [b, mappings[b] ? mappings[b]!.map((m) => m.physical).join('-') : null]),
@@ -187,24 +198,46 @@ export function combineBasisMappings(
     };
   }
   if (known.length === BELL_BASES.length) return { perBasis, mapping: mappings.ZZ };
+  if (requireAll) {
+    const missing = BELL_BASES.filter((b) => perBasis[b] === null);
+    return {
+      perBasis,
+      incomplete:
+        `no qubit mapping for ${missing.join(', ')} ` +
+        `(${BELL_BASES.map((b) => `${b}: ${perBasis[b] ?? 'unknown'}`).join(', ')}) — ` +
+        'cannot confirm that the bases measured the same physical pair, so F is not computed',
+    };
+  }
   return { perBasis };
 }
 
 // ── Transpiler settings (logical mode) ─────────────────────────────
 
 /**
- * Default Qiskit `optimization_level` for logical-mode jobs.
+ * Default Qiskit `optimization_level` for logical-mode jobs on a real device.
  *
  * A job submitted with an empty `transpiler_info` gets the engine default
  * (`qiskit`, `optimization_level: 1`). At level 1 Qiskit keeps the trivial
  * layout (logical qubit n → physical qubit n) whenever it already satisfies
  * the coupling map, so a Bell pair such as `0-1` always ran on physical `0-1`
  * no matter how poor that coupling was — logical and physical pairs were
- * always the same. Levels 2 and 3 run VF2Layout first, which picks the
- * placement with the lowest calibrated error, so the transpiler actually
- * chooses the physical pair.
+ * always the same. Levels 2 and 3 run VF2Layout, which scores the candidate
+ * placements it finds by their estimated error (from the calibration data)
+ * and takes the best one. It can fall back to other layout passes under some
+ * conditions, and when the trivial layout scores best the physical pair is
+ * still the same as the logical pair — so the pair is no longer *always* the
+ * same, but it is not guaranteed to differ either.
  */
 export const DEFAULT_LOGICAL_OPTIMIZATION_LEVEL = 2;
+
+/**
+ * Fixed Qiskit `seed_transpiler` for logical-mode jobs. The three basis jobs
+ * are transpiled separately; the engine passes `transpiler_options` through
+ * tranqu to `qiskit.transpile(**options)`, so a fixed seed keeps the
+ * stochastic layout/routing passes from choosing different placements for
+ * circuits that differ only in their final single-qubit rotations.
+ */
+export const LOGICAL_SEED_TRANSPILER = 1234;
 
 /**
  * Parse `BELL_OPTIMIZATION_LEVEL`: an integer 0–3, or empty/unset for
@@ -223,16 +256,46 @@ export function parseOptimizationLevel(
 }
 
 /**
- * `transpiler_info` for a logical-mode job: Qiskit with an explicit
- * `optimization_level`, instead of `{}` (which silently takes the engine
- * default and, at level 1, the trivial layout — see
- * `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`).
+ * Whether jobs are transpiled with an explicit Qiskit level: logical mode on
+ * a real device only. The `qulacs` simulator keeps the empty
+ * `transpiler_info` it always had, in either mode.
+ */
+export function usesLogicalTranspiler(qubitMode: string, deviceId: string): boolean {
+  return qubitMode === 'logical' && deviceId !== 'qulacs';
+}
+
+/**
+ * `transpiler_info` for a logical-mode job on a real device: Qiskit with an
+ * explicit `optimization_level` and a fixed `seed_transpiler`, instead of
+ * `{}` (which silently takes the engine default and, at level 1, the trivial
+ * layout — see `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`).
  */
 export function logicalTranspilerInfo(level: number): {
   transpiler_lib: 'qiskit';
-  transpiler_options: { optimization_level: number };
+  transpiler_options: { optimization_level: number; seed_transpiler: number };
 } {
-  return { transpiler_lib: 'qiskit', transpiler_options: { optimization_level: level } };
+  return {
+    transpiler_lib: 'qiskit',
+    transpiler_options: { optimization_level: level, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+  };
+}
+
+/**
+ * `transpiler_info` of a Bell job:
+ * - physical mode on a real device: `{ transpiler_lib: null }` (untranspiled);
+ * - logical mode on a real device: `logicalTranspilerInfo(level)`;
+ * - `qulacs` (either mode), or no valid level: `{}` (engine default).
+ */
+export function bellTranspilerInfo(
+  qubitMode: string,
+  deviceId: string,
+  level: number | null,
+): Record<string, unknown> {
+  if (qubitMode === 'physical' && deviceId !== 'qulacs') return { transpiler_lib: null };
+  if (usesLogicalTranspiler(qubitMode, deviceId) && level != null) {
+    return logicalTranspilerInfo(level);
+  }
+  return {};
 }
 
 // ── Configuration parsing ──────────────────────────────────────────
