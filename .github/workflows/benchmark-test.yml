@@ -30,7 +30,7 @@ on:
       bell_mitigation:
         type: string
         required: false
-        description: "Bell fidelity readout error mitigation: 'both' (default) submits each basis with ro_error_mitigation=pseudo_inverse and reports the raw (unmitigated) and mitigated results of every pair from the same jobs, judging the threshold on raw; 'none' measures raw only; 'pseudo_inverse' judges the threshold on the mitigated result. Used only when test_files includes tests/bell-fidelity.spec.ts"
+        description: "Bell fidelity readout error mitigation: 'both' (default) submits each basis with ro_error_mitigation=pseudo_inverse and reports the raw (unmitigated) and mitigated results of every pair from the same jobs, failing on raw; 'none' measures raw only; 'pseudo_inverse' fails on the mitigated result. The pair's fidelity/expectations/pass in bell-fidelity.json are always raw. Used only when test_files includes tests/bell-fidelity.spec.ts"
       test_files:
         type: string
         required: false

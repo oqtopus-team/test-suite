@@ -167,7 +167,7 @@ export function mitigationInfo(mode: BellMitigation): Record<string, unknown> {
   return mode === 'none' ? {} : { ro_error_mitigation: 'pseudo_inverse' };
 }
 
-/** Variant the threshold verdict (and the top-level result fields) uses. */
+/** Variant whose `pass` decides whether the test fails (top-level fields are always raw). */
 export function verdictVariant(mode: BellMitigation): BellVariantName {
   return mode === 'pseudo_inverse' ? 'mitigated' : 'raw';
 }
@@ -198,33 +198,120 @@ export function bellStateFidelity({ zz, xx, yy }: BellExpectations): number {
 }
 
 /**
- * Expectations and fidelity of one result variant (raw or mitigated) of a
- * pair, from its counts per basis. `error` says why they could not be computed
- * (a basis without counts, or malformed counts); then `fidelity` and
- * `expectations` are `null`.
+ * Expectations, fidelity and threshold verdict of one result variant (raw or
+ * mitigated) of a pair, from its counts per basis. `error` says why they could
+ * not be computed (a basis without counts, or malformed counts); then
+ * `fidelity`, `expectations` and `pass` are `null`.
  */
 export interface BellVariant {
   fidelity: number | null;
   expectations: BellExpectations | null;
+  /** `fidelity >= threshold`; `null` when not computed. */
+  pass: boolean | null;
   counts: Partial<Record<BellBasis, unknown>>;
   error?: string;
 }
 
+/** Counts per basis of each variant, as collected from the jobs. */
+export type VariantCounts = Record<BellVariantName, Partial<Record<BellBasis, unknown>>>;
+
 /** Score one variant from its counts per basis (see `BellVariant`). */
-export function scoreVariant(counts: Partial<Record<BellBasis, unknown>>): BellVariant {
+export function scoreVariant(counts: Partial<Record<BellBasis, unknown>>, threshold: number): BellVariant {
   const missing = BELL_BASES.filter((b) => counts[b] === undefined);
   if (missing.length > 0) {
-    return { fidelity: null, expectations: null, counts, error: `no counts for ${missing.join(', ')}` };
+    return { fidelity: null, expectations: null, pass: null, counts, error: `no counts for ${missing.join(', ')}` };
   }
   const invalid = BELL_BASES.map((b) => [b, invalidCounts(counts[b])] as const)
     .filter(([, why]) => why)
     .map(([b, why]) => `${b}: invalid sampling counts: ${why}`);
   if (invalid.length > 0) {
-    return { fidelity: null, expectations: null, counts, error: invalid.join('; ') };
+    return { fidelity: null, expectations: null, pass: null, counts, error: invalid.join('; ') };
   }
   const exp = (b: BellBasis) => parityExpectation(counts[b] as Record<string, number>);
   const expectations = { zz: exp('ZZ'), xx: exp('XX'), yy: exp('YY') };
-  return { fidelity: bellStateFidelity(expectations), expectations, counts };
+  const fidelity = bellStateFidelity(expectations);
+  return { fidelity, expectations, pass: fidelity >= threshold, counts };
+}
+
+/**
+ * Variants a mode must produce; a missing or malformed one fails the pair,
+ * whether or not the threshold is enforced.
+ */
+export function requiredVariants(mode: BellMitigation): BellVariantName[] {
+  if (mode === 'both') return ['raw', 'mitigated'];
+  return mode === 'none' ? ['raw'] : ['mitigated'];
+}
+
+/**
+ * Both variants as far as they were obtained: a variant without any counts is
+ * `null`, otherwise it is scored (and carries an `error` when incomplete).
+ * Used when an attempt stops early (job failure, timeout).
+ */
+export function partialVariants(
+  counts: VariantCounts,
+  threshold: number,
+): Record<BellVariantName, BellVariant | null> {
+  const one = (name: BellVariantName) =>
+    Object.keys(counts[name]).length === 0 ? null : scoreVariant(counts[name], threshold);
+  return { raw: one('raw'), mitigated: one('mitigated') };
+}
+
+/** Evaluation of one pair whose jobs all finished (see `evaluatePair`). */
+export interface PairEvaluation {
+  /** Always the raw result (`null` when raw is not available). */
+  fidelity: number | null;
+  expectations: BellExpectations | null;
+  /** Raw `fidelity >= threshold`; `false` when raw is not available. */
+  pass: boolean;
+  raw: BellVariant | null;
+  mitigated: BellVariant | null;
+  /** Variant whose `pass` decides whether the test fails (when enforced). */
+  verdict: BellVariantName;
+  /** Why a required variant could not be computed; non-empty fails the pair. */
+  errors: string[];
+}
+
+/**
+ * Score both variants of a pair. The top-level `fidelity` / `expectations` /
+ * `pass` are always raw; each variant has its own `pass`. Variants the mode
+ * does not require are `null` when they have no counts (`mitigated` with
+ * `none`, `raw` with `pseudo_inverse` on an engine without mitigation
+ * details). A required variant that cannot be computed is reported in
+ * `errors`, independently of the threshold.
+ */
+export function evaluatePair(
+  mode: BellMitigation,
+  counts: VariantCounts,
+  threshold: number,
+): PairEvaluation {
+  const required = requiredVariants(mode);
+  const variant = (name: BellVariantName): BellVariant | null =>
+    !required.includes(name) && Object.keys(counts[name]).length === 0
+      ? null
+      : scoreVariant(counts[name], threshold);
+  const raw = variant('raw');
+  const mitigated = variant('mitigated');
+  const variants = { raw, mitigated };
+  const errors: string[] = [];
+  for (const name of required) {
+    const error = variants[name]?.error;
+    if (!error) continue;
+    const hint =
+      name === 'raw' && mode !== 'none'
+        ? ' (raw counts come from mitigation.details.ro_error_mitigation.raw_counts; ' +
+          'use BELL_MITIGATION=none if the engine does not expose them)'
+        : '';
+    errors.push(`${name}: ${error}${hint}`);
+  }
+  return {
+    fidelity: raw?.fidelity ?? null,
+    expectations: raw?.expectations ?? null,
+    pass: raw?.pass ?? false,
+    raw,
+    mitigated,
+    verdict: verdictVariant(mode),
+    errors,
+  };
 }
 
 // ── Mapping consistency across bases (logical mode) ─────────────────

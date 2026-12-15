@@ -19,8 +19,11 @@ import {
   mitigationRawCounts,
   parityExpectation,
   parseBellMitigation,
+  evaluatePair,
+  partialVariants,
   scoreVariant,
   verdictVariant,
+  type VariantCounts,
   type BellBasis,
   type QubitPair,
 } from '../helpers/bell-fidelity';
@@ -231,17 +234,100 @@ test.describe('Bell fidelity math (unit)', () => {
   });
 
   test('a variant is scored from its counts per basis', () => {
-    const v = scoreVariant({ ZZ: { '00': 50, '11': 50 }, XX: { '00': 50, '11': 50 }, YY: { '01': 50, '10': 50 } });
+    const v = scoreVariant({ ZZ: { '00': 50, '11': 50 }, XX: { '00': 50, '11': 50 }, YY: { '01': 50, '10': 50 } }, 0.5);
     expect(v.error).toBeUndefined();
     expect(v.expectations).toEqual({ zz: 1, xx: 1, yy: -1 });
     expect(v.fidelity).toBe(1);
+    expect(v.pass).toBe(true);
 
-    const missing = scoreVariant({ ZZ: { '00': 1 } });
+    const missing = scoreVariant({ ZZ: { '00': 1 } }, 0.5);
     expect(missing.fidelity).toBeNull();
+    expect(missing.pass).toBeNull();
     expect(missing.error).toBe('no counts for XX, YY');
 
-    const bad = scoreVariant({ ZZ: { '00': 1 }, XX: { '00': -1 }, YY: { '01': 1 } });
+    const bad = scoreVariant({ ZZ: { '00': 1 }, XX: { '00': -1 }, YY: { '01': 1 } }, 0.5);
     expect(bad.fidelity).toBeNull();
     expect(bad.error).toContain('XX: invalid sampling counts');
+  });
+
+  // Raw F = 0.25 (maximally mixed), mitigated F = 1 (ideal |Φ+⟩).
+  const MIXED = { '00': 25, '01': 25, '10': 25, '11': 25 };
+  const IDEAL = {
+    ZZ: { '00': 50, '11': 50 },
+    XX: { '00': 50, '11': 50 },
+    YY: { '01': 50, '10': 50 },
+  };
+  const counts = (): VariantCounts => ({
+    raw: { ZZ: MIXED, XX: MIXED, YY: MIXED },
+    mitigated: { ...IDEAL },
+  });
+
+  test('pair fields are always raw; each variant has its own pass', () => {
+    for (const mode of ['both', 'pseudo_inverse'] as const) {
+      const ev = evaluatePair(mode, counts(), 0.5);
+      expect(ev.errors).toEqual([]);
+      expect(ev.fidelity).toBe(0.25);
+      expect(ev.expectations).toEqual({ zz: 0, xx: 0, yy: 0 });
+      expect(ev.pass).toBe(false);
+      expect(ev.raw?.pass).toBe(false);
+      expect(ev.mitigated?.fidelity).toBe(1);
+      expect(ev.mitigated?.pass).toBe(true);
+    }
+    expect(evaluatePair('both', counts(), 0.5).verdict).toBe('raw');
+    expect(evaluatePair('pseudo_inverse', counts(), 0.5).verdict).toBe('mitigated');
+
+    const none = evaluatePair('none', { raw: { ...IDEAL }, mitigated: {} }, 0.5);
+    expect(none.errors).toEqual([]);
+    expect(none.fidelity).toBe(1);
+    expect(none.pass).toBe(true);
+    expect(none.mitigated).toBeNull();
+
+    // pseudo_inverse on an engine without mitigation details: raw is null and
+    // the pair fields have no value, but the pair does not fail.
+    const noRaw = evaluatePair('pseudo_inverse', { raw: {}, mitigated: { ...IDEAL } }, 0.5);
+    expect(noRaw.errors).toEqual([]);
+    expect(noRaw.raw).toBeNull();
+    expect(noRaw.fidelity).toBeNull();
+    expect(noRaw.pass).toBe(false);
+    expect(noRaw.mitigated?.pass).toBe(true);
+  });
+
+  test('both: a variant that cannot be computed is an error, whatever the threshold', () => {
+    const noMitigated = counts();
+    delete noMitigated.mitigated.XX;
+    const a = evaluatePair('both', noMitigated, 0);
+    expect(a.errors).toEqual(['mitigated: no counts for XX']);
+    expect(a.mitigated?.fidelity).toBeNull();
+    expect(a.raw?.pass).toBe(true);
+
+    const a2 = evaluatePair('both', { raw: counts().raw, mitigated: {} }, 0);
+    expect(a2.errors).toEqual(['mitigated: no counts for ZZ, XX, YY']);
+
+    const noRaw = evaluatePair('both', { raw: {}, mitigated: { ...IDEAL } }, 0);
+    expect(noRaw.errors).toHaveLength(1);
+    expect(noRaw.errors[0]).toContain('raw: no counts for ZZ, XX, YY');
+    expect(noRaw.errors[0]).toContain('BELL_MITIGATION=none');
+
+    const badMitigated = counts();
+    badMitigated.mitigated.YY = { '01': -3 };
+    expect(evaluatePair('both', badMitigated, 0).errors[0]).toContain('mitigated: YY: invalid sampling counts');
+
+    // Only the variants the mode needs are checked.
+    expect(evaluatePair('none', { raw: counts().raw, mitigated: {} }, 0).errors).toEqual([]);
+    expect(evaluatePair('pseudo_inverse', { raw: { ZZ: MIXED }, mitigated: { ...IDEAL } }, 0).errors).toEqual([]);
+    expect(evaluatePair('pseudo_inverse', { raw: counts().raw, mitigated: {} }, 0).errors).toEqual([
+      'mitigated: no counts for ZZ, XX, YY',
+    ]);
+  });
+
+  test('an attempt that stops early keeps both keys, null when nothing was obtained', () => {
+    expect(partialVariants({ raw: {}, mitigated: {} }, 0.5)).toEqual({ raw: null, mitigated: null });
+    const partial = partialVariants({ raw: { ZZ: MIXED }, mitigated: {} }, 0.5);
+    expect(Object.keys(partial).sort()).toEqual(['mitigated', 'raw']);
+    expect(partial.mitigated).toBeNull();
+    expect(partial.raw?.fidelity).toBeNull();
+    expect(partial.raw?.pass).toBeNull();
+    expect(partial.raw?.counts).toEqual({ ZZ: MIXED });
+    expect(partial.raw?.error).toBe('no counts for XX, YY');
   });
 });

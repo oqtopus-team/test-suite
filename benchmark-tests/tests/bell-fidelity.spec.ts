@@ -30,9 +30,12 @@
  *                        `ro_error_mitigation: pseudo_inverse` and reads the
  *                        unmitigated counts the engine keeps in the result
  *                        (`mitigation.details.ro_error_mitigation.raw_counts`),
- *                        so one job per basis gives both results and the
- *                        verdict uses raw. "pseudo_inverse" judges the
- *                        mitigated result. Any other value fails the run.
+ *                        so one job per basis gives both results. The pair's
+ *                        `fidelity` / `expectations` / `pass` are always raw;
+ *                        `raw.pass` / `mitigated.pass` judge each variant. The
+ *                        test fails on raw (`both`, `none`) or mitigated
+ *                        (`pseudo_inverse`), and always when a variant the mode
+ *                        needs cannot be computed. Any other value fails the run.
  *   DEVICE_ID         — target device (default: "qulacs")
  *
  * Pair selection:
@@ -57,14 +60,14 @@ import {
   BELL_BASES,
   bellCircuit,
   combineBasisMappings,
-  bellStateFidelity,
   bestCoupling,
   invalidCounts,
   checkPairsAgainstCouplings,
+  evaluatePair,
   mitigationInfo,
   mitigationRawCounts,
   parseBellMitigation,
-  scoreVariant,
+  partialVariants,
   verdictVariant,
   BELL_MITIGATIONS,
   directedCouplings,
@@ -73,8 +76,7 @@ import {
   parityExpectation,
   parseManualPairs,
   type BellBasis,
-  type BellVariant,
-  type BellVariantName,
+  type VariantCounts,
   type BestCoupling,
   type Topology,
   type QubitPair,
@@ -421,6 +423,9 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     // reflects the last attempt. A placeholder goes first: if the attempt is
     // cut off (test timeout, worker stop) it stays as the pair's result
     // instead of an earlier attempt's measurement — or no row at all.
+    // Counts per basis of each variant. With mitigation, the job's counts
+    // are mitigated and the raw counts come from its mitigation details.
+    const variantCounts: VariantCounts = { raw: {}, mitigated: {} };
     let recorded = false;
     const record = (result: BellResult) => {
       recordBellResult(result);
@@ -436,6 +441,8 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       pass: false,
       mitigation: MITIGATION,
       verdict: VERDICT,
+      // Whatever the attempt obtained before it stopped; null otherwise.
+      ...partialVariants(variantCounts, threshold),
       bases,
       error,
       retry,
@@ -447,12 +454,6 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       // One sampling job per basis; `BELL_SHOTS` shots each.
       const mappings: Partial<Record<BellBasis, QubitMapping[] | undefined>> = {};
       const errors: string[] = [];
-      // Counts per basis of each variant. With mitigation, the job's counts
-      // are mitigated and the raw counts come from its mitigation details.
-      const variantCounts: Record<BellVariantName, Partial<Record<BellBasis, unknown>>> = {
-        raw: {},
-        mitigated: {},
-      };
       for (const basis of BELL_BASES) {
         const program = bellCircuit(pair, USE_PHYSICAL, basis);
         console.log(`[bell] submitting ${basis} job for ${QUBIT_MODE} qubits ${label}...`);
@@ -464,27 +465,16 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         if (raw !== undefined) variantCounts.raw[basis] = raw;
         if (mitigated !== undefined) variantCounts.mitigated[basis] = mitigated;
 
-        // The verdict variant must be present and well formed: missing raw
-        // counts (an engine that does not expose mitigation details) or a
-        // malformed result (bad labels, negative or non-integer counts)
-        // fails the pair; it is recorded with its reason rather than scored.
-        const counts = VERDICT === 'raw' ? raw : mitigated;
-        const invalid =
-          counts === undefined
-            ? `job ${job.job_id} returned no unmitigated counts ` +
-              '(mitigation.details.ro_error_mitigation.raw_counts); the engine does not expose ' +
-              'readout mitigation details — use BELL_MITIGATION=none to measure raw only'
-            : invalidCounts(counts);
-        if (invalid) {
-          errors.push(counts === undefined ? `${basis}: ${invalid}` : `${basis}: invalid sampling counts: ${invalid}`);
-        }
-        const expectation = invalid ? null : parityExpectation(counts as Record<string, number>);
-        bases[basis] = { counts: counts ?? null, expectation, job_id: job.job_id };
+        // `bases` keeps the raw counts as before. Missing or malformed counts
+        // are judged per variant after all bases ran (see evaluatePair).
+        const rawOk = raw !== undefined && !invalidCounts(raw);
+        const expectation = rawOk ? parityExpectation(raw as Record<string, number>) : null;
+        bases[basis] = { counts: raw ?? null, expectation, job_id: job.job_id };
         const show = (c: unknown) => (c === undefined ? 'n/a' : JSON.stringify(c));
         console.log(
           `[bell] ${basis}: job=${job.job_id} raw=${show(raw)}` +
             (MITIGATION === 'none' ? '' : ` mitigated=${show(mitigated)}`) +
-            ` <${basis}>(${VERDICT})=${expectation == null ? 'invalid' : expectation.toFixed(4)}`,
+            ` <${basis}>(raw)=${expectation == null ? 'n/a' : expectation.toFixed(4)}`,
         );
         if (QUBIT_MODE === 'logical') mappings[basis] = await mappingOf(ctx, job, pair, basis);
       }
@@ -495,12 +485,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       // bases must land on the same physical pair: if their known mappings
       // disagree, F would mix different hardware, so the pair fails.
       let qubit_mapping: QubitMapping[] | undefined;
+      let mismatch = false;
       if (QUBIT_MODE === 'logical') {
         const combined = combineBasisMappings(mappings);
         for (const basis of BELL_BASES) {
           if (bases[basis]) bases[basis]!.physical_pair = combined.perBasis[basis];
         }
         if (combined.mismatch) {
+          mismatch = true;
           errors.push(combined.mismatch);
           console.error(`[bell] ${combined.mismatch}`);
         } else if (combined.mapping) {
@@ -521,23 +513,18 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
           ? label
           : null;
 
-      // Both variants are scored for comparison; only the verdict variant
-      // decides `pass`. Raw counts missing entirely in pseudo_inverse mode
-      // (no mitigation details) leave `raw` null rather than an error.
-      const variants: Record<BellVariantName, BellVariant | null> = {
-        raw:
-          MITIGATION === 'pseudo_inverse' && Object.keys(variantCounts.raw).length === 0
-            ? null
-            : scoreVariant(variantCounts.raw),
-        mitigated: MITIGATION === 'none' ? null : scoreVariant(variantCounts.mitigated),
-      };
+      // Both variants are scored; the top-level fields are always raw. A
+      // variant the mode needs that cannot be computed fails the pair even
+      // when the threshold is not enforced.
+      const ev = evaluatePair(MITIGATION, variantCounts, threshold);
+      errors.unshift(...ev.errors);
       for (const name of ['raw', 'mitigated'] as const) {
-        const v = variants[name];
+        const v = ev[name];
         if (v?.fidelity != null) {
           console.log(
             `[bell] pair=${label} ${name}: <ZZ>=${v.expectations!.zz.toFixed(4)} ` +
               `<XX>=${v.expectations!.xx.toFixed(4)} <YY>=${v.expectations!.yy.toFixed(4)} ` +
-              `fidelity=${v.fidelity.toFixed(4)}`,
+              `fidelity=${v.fidelity.toFixed(4)} pass=${v.pass}`,
           );
         } else if (v) {
           console.warn(`[bell] pair=${label} ${name}: not scored (${v.error})`);
@@ -545,19 +532,22 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       }
       const common = {
         mitigation: MITIGATION,
-        verdict: VERDICT,
-        raw: variants.raw,
-        mitigated: variants.mitigated,
+        verdict: ev.verdict,
+        raw: ev.raw,
+        mitigated: ev.mitigated,
       };
 
       if (errors.length > 0) {
+        // The pair fails; the raw values stay in the pair fields when raw
+        // was computed, unless the bases ran on different physical pairs
+        // (then F describes no single pair).
         const error = errors.join('; ');
         record({
           pair: label,
           physical_pair,
           shots: SHOTS,
-          fidelity: null,
-          expectations: null,
+          fidelity: mismatch ? null : ev.fidelity,
+          expectations: mismatch ? null : ev.expectations,
           threshold,
           pass: false,
           ...common,
@@ -569,30 +559,24 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         throw new Error(`Bell result for ${QUBIT_MODE} qubits ${label}: ${error}`);
       }
 
-      const expectations = {
-        zz: bases.ZZ!.expectation!,
-        xx: bases.XX!.expectation!,
-        yy: bases.YY!.expectation!,
-      };
-      const fidelity = bellStateFidelity(expectations);
-      const pass = fidelity >= threshold;
-      const other = VERDICT === 'raw' ? 'mitigated' : 'raw';
-      const otherFidelity = variants[other]?.fidelity;
-
       // Persist per pair (a retry replaces it); global teardown aggregates.
       record({
         pair: label,
         physical_pair,
         shots: SHOTS,
-        fidelity,
-        expectations,
+        fidelity: ev.fidelity,
+        expectations: ev.expectations,
         threshold,
-        pass,
+        pass: ev.pass,
         ...common,
         bases,
         qubit_mapping,
         retry: test.info().retry,
       });
+      // The verdict variant is required by the mode, so it was scored.
+      const verdictFidelity = ev[ev.verdict]!.fidelity!;
+      const verdictPass = ev[ev.verdict]!.pass!;
+      const fmt = (v: number | null | undefined) => (v == null ? 'n/a' : v.toFixed(4));
 
       // Report.
       const mappingInfo = qubit_mapping
@@ -603,14 +587,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         `mode=${QUBIT_MODE}`,
         `pair=${label}`,
         `shots=${SHOTS}/basis`,
-        `<ZZ>=${expectations.zz.toFixed(4)}`,
-        `<XX>=${expectations.xx.toFixed(4)}`,
-        `<YY>=${expectations.yy.toFixed(4)}`,
-        `fidelity(${VERDICT})=${fidelity.toFixed(4)}`,
+        `<ZZ>=${fmt(ev.expectations?.zz)}`,
+        `<XX>=${fmt(ev.expectations?.xx)}`,
+        `<YY>=${fmt(ev.expectations?.yy)}`,
+        `fidelity=${fmt(ev.fidelity)}`,
+        ...(ev.mitigated ? [`fidelity_mitigated=${fmt(ev.mitigated.fidelity)}`] : []),
         `threshold=${threshold}`,
         `mitigation=${MITIGATION}`,
-        `verdict=${VERDICT}`,
-        ...(otherFidelity == null ? [] : [`fidelity_${other}=${otherFidelity.toFixed(4)}`]),
+        `verdict=${ev.verdict}`,
       ].join(' ') + mappingInfo;
       console.log(`[bell] ${line}`);
       await test.info().attach('bell-fidelity', {
@@ -620,14 +604,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
 
       if (ENFORCE_THRESHOLD) {
         expect(
-          fidelity,
-          `Bell fidelity (${VERDICT}) ${fidelity.toFixed(4)} for ${QUBIT_MODE} qubits ${label} is below threshold ${threshold}`,
+          verdictFidelity,
+          `Bell fidelity (${ev.verdict}) ${verdictFidelity.toFixed(4)} for ${QUBIT_MODE} qubits ${label} is below threshold ${threshold}`,
         ).toBeGreaterThanOrEqual(threshold);
-      } else if (!pass) {
+      } else if (!verdictPass) {
         // Report-only: the result keeps `pass: false`, the test does not fail.
         test.info().annotations.push({
           type: 'warning',
-          description: `Bell fidelity ${fidelity.toFixed(4)} is below threshold ${threshold} (BELL_ENFORCE_THRESHOLD=false: not failing)`,
+          description: `Bell fidelity (${ev.verdict}) ${verdictFidelity.toFixed(4)} is below threshold ${threshold} (BELL_ENFORCE_THRESHOLD=false: not failing)`,
         });
         console.log(`[bell] pair=${label} below threshold ${threshold}; not failing (BELL_ENFORCE_THRESHOLD=false)`);
       }

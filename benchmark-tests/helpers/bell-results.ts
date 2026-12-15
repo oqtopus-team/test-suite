@@ -42,9 +42,8 @@ export interface QubitMapping {
 }
 
 /**
- * One measurement basis of a pair. `counts` and `expectation` are those of the
- * verdict variant (`BellResult.verdict`); both variants are in
- * `BellResult.raw` / `BellResult.mitigated`.
+ * One measurement basis of a pair. `counts` and `expectation` are always raw;
+ * both variants are in `BellResult.raw` / `BellResult.mitigated`.
  */
 export interface BellBasisResult {
   counts: unknown;
@@ -69,25 +68,26 @@ export interface BellResult {
   /** Shots per basis. */
   shots: number;
   /**
-   * Fidelity with |Φ+⟩, F = (1 + ⟨XX⟩ − ⟨YY⟩ + ⟨ZZ⟩) / 4, of the verdict
-   * variant; `null` when the result could not be evaluated (see `error`).
+   * Fidelity with |Φ+⟩, F = (1 + ⟨XX⟩ − ⟨YY⟩ + ⟨ZZ⟩) / 4, always of the raw
+   * result; `null` when it could not be evaluated (see `error`) or raw is not
+   * available.
    */
   fidelity: number | null;
-  /** Parity expectations of the three bases (verdict variant); `null` with `error`. */
+  /** Raw parity expectations of the three bases; `null` like `fidelity`. */
   expectations: BellExpectations | null;
   threshold: number;
-  /** `fidelity >= threshold` for the verdict variant. */
+  /** Raw `fidelity >= threshold`; `false` when raw is not available. */
   pass: boolean;
   /** `BELL_MITIGATION` of the run (absent in results written before it existed). */
   mitigation?: BellMitigation;
   /**
-   * Variant that `fidelity`, `expectations`, `pass` and `bases[].counts` are
-   * taken from: `raw` for `both` and `none`, `mitigated` for `pseudo_inverse`.
+   * Variant whose `pass` fails the test (when the threshold is enforced):
+   * `raw` for `both` and `none`, `mitigated` for `pseudo_inverse`.
    */
   verdict?: BellVariantName;
-  /** Unmitigated result; `null` when not available (see `BellVariant.error`). */
+  /** Unmitigated result; `null` when no raw counts were obtained. */
   raw?: BellVariant | null;
-  /** Readout-error mitigated result (`pseudo_inverse`); `null` when mitigation is off. */
+  /** Readout-error mitigated result (`pseudo_inverse`); `null` when none was obtained. */
   mitigated?: BellVariant | null;
   /** Counts and expectation per measured basis. */
   bases: Partial<Record<BellBasis, BellBasisResult>>;
@@ -109,7 +109,7 @@ export interface BellRun {
   shots: number;
   /** `BELL_MITIGATION`: which variants each pair collects. */
   mitigation: BellMitigation;
-  /** Variant the threshold verdict uses (see `BellResult.verdict`). */
+  /** Variant whose `pass` fails the test (see `BellResult.verdict`). */
   verdict: BellVariantName;
   selected: BestCoupling | null;
   /** Why the run could not start (device lookup failed); fails the run. */
@@ -247,8 +247,9 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
         );
       }
     } else {
-      // One row per variant: the verdict row carries the result, the other
-      // row is for comparison only.
+      // One row per variant, each with its own threshold result. The pair's
+      // error (a required variant missing, a job failure, ...) is shown on
+      // the first row.
       lines.push(
         '| Logical Qubit Pair | Physical Qubit Pair | Readout Mitigation | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
       );
@@ -257,28 +258,28 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
       );
       const verdict = run.verdict;
       for (const r of results) {
-        for (const name of ['raw', 'mitigated'] as const) {
+        (['raw', 'mitigated'] as const).forEach((name, i) => {
           const v = r[name];
-          const label = name === 'raw' ? 'none (raw)' : 'pseudo_inverse';
           const isVerdict = name === (r.verdict ?? verdict);
-          const result = isVerdict
-            ? icon(r)
-            : v?.error
-              ? `— (${v.error})`
-              : v == null
-                ? '— (not available)'
-                : '— (not judged)';
+          const label = (name === 'raw' ? 'none (raw)' : 'pseudo_inverse') + (isVerdict ? ' — verdict' : '');
+          const own = v?.error
+            ? `❌ ${v.error}`
+            : v == null
+              ? '— (not available)'
+              : v.pass
+                ? '✅'
+                : '❌';
+          const result = i === 0 && r.error ? `❌ ${r.error}` : own;
           const e = v?.expectations;
           lines.push(
             `| ${r.pair} | ${physicalOf(r)} | ${label} | ${num(v?.fidelity)} | ` +
-              `${num(e?.zz)} | ${num(e?.xx)} | ${num(e?.yy)} | ` +
-              `${isVerdict ? threshold(r) : '—'} | ${result} |`,
+              `${num(e?.zz)} | ${num(e?.xx)} | ${num(e?.yy)} | ${threshold(r)} | ${result} |`,
           );
-        }
+        });
       }
       lines.push('');
       lines.push(
-        `The threshold verdict uses the **${verdict === 'raw' ? 'unmitigated (raw)' : 'mitigated'}** result. ` +
+        `A pair fails on the **${verdict === 'raw' ? 'unmitigated (raw)' : 'mitigated'}** result (the \`verdict\` row). ` +
           'Mitigated counts come from the same jobs (`mitigation_info: {"ro_error_mitigation": "pseudo_inverse"}`); ' +
           'the raw counts are the ones oqtopus-engine keeps under `mitigation.details.ro_error_mitigation.raw_counts`.',
       );

@@ -141,7 +141,7 @@ To pin the placement of all three bases, use manual pairs in physical mode
 | `BELL_QUBIT_MODE` | `physical` or `logical` (manual only) | `physical` |
 | `BELL_SHOTS` | Shots per basis (each pair runs 3 jobs) | `1000` |
 | `BELL_ENFORCE_THRESHOLD` | `false`: a pair below `bell_fidelity.min_fidelity` is still marked FAIL in the results, but the test does not fail (and is not retried). Workflow input `bell_enforce_threshold` | `true` |
-| `BELL_MITIGATION` | Readout error mitigation: `both`, `none` or `pseudo_inverse` (see [Readout error mitigation](#readout-error-mitigation)). Any other value fails the run. Workflow input `bell_mitigation` | `both` |
+| `BELL_MITIGATION` | Readout error mitigation: `both`, `none` or `pseudo_inverse` (see [Readout error mitigation](#readout-error-mitigation)). The pair's `fidelity` / `expectations` / `pass` are always raw. Any other value fails the run. Workflow input `bell_mitigation` | `both` |
 
 ### How fidelity is measured
 
@@ -238,52 +238,72 @@ JSON (see oqtopus-engine
 `docs/features/error_mitigation/readout_mitigation/sampling.md`), so both
 variants come from the same shots.
 
-| `BELL_MITIGATION` | `mitigation_info` | Variants reported | Threshold verdict |
-| --- | --- | --- | --- |
-| `both` (default) | `pseudo_inverse` | raw and mitigated | raw |
-| `none` | `{}` | raw | raw |
-| `pseudo_inverse` | `pseudo_inverse` | mitigated (and raw when the engine returns it) | mitigated |
+| `BELL_MITIGATION` | `mitigation_info` | Variants reported | Required variants | Test fails on |
+| --- | --- | --- | --- | --- |
+| `both` (default) | `pseudo_inverse` | raw and mitigated | raw and mitigated | `raw.pass` |
+| `none` | `{}` | raw | raw | `raw.pass` |
+| `pseudo_inverse` | `pseudo_inverse` | mitigated (and raw when the engine returns it) | mitigated | `mitigated.pass` |
 
-The verdict uses **raw** unless only mitigated results are requested. The
-threshold `min_fidelity = 0.5` is a bound on the state the device prepares;
-mitigation corrects the measurement, so the raw result stays the check of the
-device as a whole, and the mitigated result is reported next to it for
-comparison.
+The pair's existing `fidelity` / `expectations` / `pass` (and
+`bases[].counts` / `expectation`) are **always the raw result**, in every mode,
+so existing consumers keep reading raw values. Each variant carries its own
+threshold result, `raw.pass` and `mitigated.pass`. The `verdict` field names
+the variant whose `pass` fails the test when `BELL_ENFORCE_THRESHOLD` is not
+`false`: raw unless only mitigated results are requested. The threshold
+`min_fidelity = 0.5` is a bound on the state the device prepares; mitigation
+corrects the measurement, so the raw result stays the check of the device as a
+whole, and the mitigated result is reported next to it for comparison.
 
-With `both`, a job whose result has no `raw_counts` (an engine or Mitigator
-that does not expose mitigation details) fails the pair with that reason; use
-`BELL_MITIGATION=none` on such an engine. Mitigated counts are integers
-truncated by the engine, so their total can be slightly below `BELL_SHOTS`;
-expectations are normalised by the actual total.
+A required variant that cannot be computed (a basis without counts, or
+malformed counts) **fails the pair, whether or not the threshold is
+enforced**, and is not retried away silently: the reason is recorded as the
+pair's `error` and in that variant's `error`. With `both`, this covers a job
+whose result has no `raw_counts` (an engine or Mitigator that does not expose
+mitigation details; use `BELL_MITIGATION=none` on such an engine) and a job
+without mitigated counts. Mitigated counts are integers truncated by the
+engine, so their total can be slightly below `BELL_SHOTS`; expectations are
+normalised by the actual total.
 
-`bell-fidelity.json` keeps the fields it had and adds the variants per pair:
+`bell-fidelity.json` keeps the fields it had and adds the variants per pair.
+`raw` and `mitigated` are always present; a variant is `null` when no counts
+of it were obtained (`mitigated` with `none`; `raw` with `pseudo_inverse` on an
+engine without mitigation details; either one when a job failed before it
+returned). A variant that was obtained only in part, or whose counts are
+malformed, has `fidelity`, `expectations` and `pass` set to `null` and `error`
+saying why.
 
 ```jsonc
 {
   "mitigation": "both",          // BELL_MITIGATION of the run
-  "verdict": "raw",              // variant the threshold verdict uses
+  "verdict": "raw",              // variant whose pass fails the test
   "results": [
     {
       "pair": "0-1",
-      // Verdict variant (raw unless BELL_MITIGATION=pseudo_inverse), as before:
+      // Always raw (null / false when raw is not available), as before:
       "fidelity": 0.91, "expectations": { "zz": 0.95, "xx": 0.90, "yy": -0.79 },
       "threshold": 0.5, "pass": true,
       "bases": { "ZZ": { "counts": {}, "expectation": 0.95, "job_id": "..." } },
       "mitigation": "both",
       "verdict": "raw",
-      // Each variant; null when not collected (raw with pseudo_inverse and no
-      // raw_counts, mitigated with none). On a problem fidelity and
-      // expectations are null and error says why.
-      "raw":       { "fidelity": 0.91, "expectations": { "zz": 0.95, "xx": 0.90, "yy": -0.79 }, "counts": { "ZZ": {}, "XX": {}, "YY": {} } },
-      "mitigated": { "fidelity": 0.96, "expectations": { "zz": 0.99, "xx": 0.95, "yy": -0.90 }, "counts": { "ZZ": {}, "XX": {}, "YY": {} } }
+      "raw":       { "fidelity": 0.91, "expectations": { "zz": 0.95, "xx": 0.90, "yy": -0.79 }, "pass": true, "counts": { "ZZ": {}, "XX": {}, "YY": {} } },
+      "mitigated": { "fidelity": 0.96, "expectations": { "zz": 0.99, "xx": 0.95, "yy": -0.90 }, "pass": true, "counts": { "ZZ": {}, "XX": {}, "YY": {} } }
+    },
+    {
+      "pair": "2-3",
+      // A job failed on XX: both keys are kept, with what was obtained.
+      "fidelity": null, "expectations": null, "threshold": 0.5, "pass": false,
+      "error": "Job ... ended with status: failed",
+      "raw":       { "fidelity": null, "expectations": null, "pass": null, "counts": { "ZZ": {} }, "error": "no counts for XX, YY" },
+      "mitigated": { "fidelity": null, "expectations": null, "pass": null, "counts": { "ZZ": {} }, "error": "no counts for XX, YY" }
     }
   ]
 }
 ```
 
 With mitigation on, the Job Summary shows one row per variant (`none (raw)` and
-`pseudo_inverse`). The verdict row carries Threshold and Result; the other row
-is marked `not judged`. The counts table lists both variants.
+`pseudo_inverse`), each with its own Result; the row that fails the test is
+marked `verdict`, and a pair error is shown on the first row. The counts table
+lists both variants.
 
 `tests/bell-fidelity-math.spec.ts` checks these with a state-vector simulator
 (ideal |Φ+⟩ → F = 1, |Φ−⟩ → F = 0, native circuits equal to the standard-gate
