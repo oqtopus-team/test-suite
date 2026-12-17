@@ -307,6 +307,17 @@ With mitigation on, the Job Summary shows one row per variant (`none (raw)` and
 marked `verdict`, and a pair error is shown on the first row. The counts table
 lists both variants.
 
+`tests/bell-fidelity-mock.spec.ts` runs `bell-fidelity.spec.ts` end to end
+against a mock User-API (`helpers/mock-user-api.ts`) for `both`, `none` and
+`pseudo_inverse`, and checks the generated `bell-fidelity.json`. The mock
+serves `tests/fixtures/a2-bell-2-4.json`: the mitigated counts A-II returned
+for physical pair `2-4` on 2026-12-15, and raw counts synthesized from them
+with the readout confusion matrices of qubits 2 and 4 (A-II did not return
+raw counts). It also covers an engine without mitigation details. It needs no
+API and runs with the other benchmark tests; the spec runs in a child process
+with `BELL_RESULTS_DIR` set to a temporary directory, so `results/` is not
+touched.
+
 `tests/bell-fidelity-math.spec.ts` checks these with a state-vector simulator
 (ideal |Φ+⟩ → F = 1, |Φ−⟩ → F = 0, native circuits equal to the standard-gate
 ones). It needs no API and runs with the other benchmark tests.

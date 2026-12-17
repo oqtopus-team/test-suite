@@ -31,7 +31,9 @@ import type {
   Topology,
 } from './bell-fidelity';
 
-const RESULTS_DIR = join(__dirname, '..', 'results');
+// `BELL_RESULTS_DIR` redirects the Bell entries and outputs (used by the
+// mock-API test, which runs the Bell spec in a child process).
+const RESULTS_DIR = process.env.BELL_RESULTS_DIR || join(__dirname, '..', 'results');
 
 /**
  * Files under a results directory (`results/` by default; unit tests pass a
