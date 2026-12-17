@@ -30,3 +30,19 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/benchmark-tests"
+      - "/e2e"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      npm-dependencies:
+        patterns:
+          - "*"

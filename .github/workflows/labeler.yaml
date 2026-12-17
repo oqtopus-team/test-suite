@@ -8,10 +8,12 @@ on:
       - main
       # - develop
 
-#Permissions are required for PRs by dependabot.
+# Explicit permissions are required for PRs by dependabot.
+# contents: read is enough for checkout; pull-requests: write is used to add
+# labels and assignees to the PR.
 permissions:
+  contents: read
   pull-requests: write
-  contents: write
 
 jobs:
   labeler:

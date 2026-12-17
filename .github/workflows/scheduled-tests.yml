@@ -36,6 +36,9 @@ on:
   schedule:
     - cron: "0 15 * * *"
 
+permissions:
+  contents: read
+
 jobs:
   scenario-test:
     uses: ./.github/workflows/scenario-test.yml

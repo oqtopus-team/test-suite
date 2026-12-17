@@ -19,6 +19,9 @@ on:
       Q_API_TOKEN:
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   run-scenario-test:
     if: github.actor != 'dependabot[bot]'
