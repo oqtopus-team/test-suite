@@ -11,9 +11,11 @@
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
+  fstatSync,
   mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -42,7 +44,9 @@ async function fetchPayload(url: string): Promise<Buffer> {
 /**
  * Extract `device_info.json` from a ZIP archive, mirroring the runn setup.
  * `unzip -p` writes straight to a temp file rather than a stdout pipe, so the
- * payload size is not capped by `execFileSync`'s 1 MiB `maxBuffer`.
+ * payload size is not capped by `execFileSync`'s 1 MiB `maxBuffer`. The file
+ * is created exclusively and read back through the same descriptor, so the
+ * path is never reopened between the write and the read.
  */
 function unzipDeviceInfo(zip: Buffer): string {
   const dir = mkdtempSync(join(tmpdir(), 'device-info-'));
@@ -50,25 +54,39 @@ function unzipDeviceInfo(zip: Buffer): string {
     const zipPath = join(dir, 'device_info.zip');
     const jsonPath = join(dir, 'device_info.json');
     writeFileSync(zipPath, zip);
-    const fd = openSync(jsonPath, 'w');
+    const fd = openSync(jsonPath, 'wx+');
     try {
-      execFileSync('unzip', ['-p', zipPath, 'device_info.json'], {
-        stdio: ['ignore', fd, 'pipe'],
-      });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(
-          'device_info is a ZIP archive but the `unzip` command was not found on PATH',
-        );
+      try {
+        execFileSync('unzip', ['-p', zipPath, 'device_info.json'], {
+          stdio: ['ignore', fd, 'pipe'],
+        });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error(
+            'device_info is a ZIP archive but the `unzip` command was not found on PATH',
+          );
+        }
+        throw e;
       }
-      throw e;
+      return readWholeFd(fd);
     } finally {
       closeSync(fd);
     }
-    return readFileSync(jsonPath, 'utf-8');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Read an open file from offset 0, independent of the descriptor's position. */
+function readWholeFd(fd: number): string {
+  const buf = Buffer.alloc(fstatSync(fd).size);
+  let offset = 0;
+  while (offset < buf.length) {
+    const n = readSync(fd, buf, offset, buf.length - offset, offset);
+    if (n === 0) break;
+    offset += n;
+  }
+  return buf.subarray(0, offset).toString('utf-8');
 }
 
 /** Decode a string `device_info`: inline JSON, or a URL to JSON / a ZIP. */
