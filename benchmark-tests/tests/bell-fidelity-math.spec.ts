@@ -10,12 +10,19 @@
 
 import { test, expect } from '@playwright/test';
 import {
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
+  bellTranspilerInfo,
   combineBasisMappings,
   bellStateFidelity,
+  DEFAULT_LOGICAL_OPTIMIZATION_LEVEL,
   invalidCounts,
+  LOGICAL_SEED_TRANSPILER,
+  logicalTranspilerInfo,
   parityExpectation,
+  parseOptimizationLevel,
+  usesLogicalTranspiler,
   type BellBasis,
   type QubitPair,
 } from '../helpers/bell-fidelity';
@@ -197,5 +204,83 @@ test.describe('Bell fidelity math (unit)', () => {
       expect(() => parityExpectation(bad as Record<string, number>)).toThrow();
     }
     expect(invalidCounts({ '00': 1, '11': 1 })).toBeNull();
+  });
+
+  test('logical mode sends an explicit qiskit optimization level (not the trivial-layout default)', () => {
+    expect(DEFAULT_LOGICAL_OPTIMIZATION_LEVEL).toBeGreaterThanOrEqual(2);
+    expect(parseOptimizationLevel(undefined)).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    expect(parseOptimizationLevel('  ')).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    for (const v of ['0', '1', '2', '3', ' 3 ']) {
+      expect(parseOptimizationLevel(v)).toEqual({ level: Number(v.trim()) });
+    }
+    for (const v of ['4', '-1', '1.5', 'high']) {
+      expect(parseOptimizationLevel(v).error).toContain('BELL_OPTIMIZATION_LEVEL');
+    }
+    expect(logicalTranspilerInfo(2)).toEqual({
+      transpiler_lib: 'qiskit',
+      transpiler_options: { optimization_level: 2, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+    });
+  });
+
+  test('transpiler_info: explicit qiskit level only for logical mode on a real device', () => {
+    // Real device, logical: qiskit with the level and a fixed seed.
+    expect(usesLogicalTranspiler('logical', 'anemone')).toBe(true);
+    expect(bellTranspilerInfo('logical', 'anemone', 2)).toEqual({
+      transpiler_lib: 'qiskit',
+      transpiler_options: { optimization_level: 2, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+    });
+    expect(bellTranspilerInfo('logical', 'anemone', 3)).toEqual(logicalTranspilerInfo(3));
+    // Real device, physical: untranspiled, as before.
+    expect(usesLogicalTranspiler('physical', 'anemone')).toBe(false);
+    expect(bellTranspilerInfo('physical', 'anemone', null)).toEqual({ transpiler_lib: null });
+    // qulacs keeps `{}` in either mode, whatever level is configured.
+    expect(usesLogicalTranspiler('logical', 'qulacs')).toBe(false);
+    expect(bellTranspilerInfo('logical', 'qulacs', null)).toEqual({});
+    expect(bellTranspilerInfo('logical', 'qulacs', 2)).toEqual({});
+    expect(bellTranspilerInfo('physical', 'qulacs', null)).toEqual({});
+  });
+
+  test('logical mode on a real device (requireAll): a missing basis mapping fails the pair', () => {
+    const m = [{ logical: 0, physical: 2 }, { logical: 1, physical: 3 }];
+    // All three present and equal → mapping, no error.
+    const full = combineBasisMappings({ ZZ: m, XX: m, YY: m }, { requireAll: true });
+    expect(full.mapping).toEqual(m);
+    expect(full.incomplete).toBeUndefined();
+    expect(full.mismatch).toBeUndefined();
+    // One basis missing → incomplete, naming it; no mapping.
+    const partial = combineBasisMappings({ ZZ: m, XX: undefined, YY: m }, { requireAll: true });
+    expect(partial.mapping).toBeUndefined();
+    expect(partial.mismatch).toBeUndefined();
+    expect(partial.incomplete).toContain('no qubit mapping for XX');
+    expect(partial.incomplete).toContain('ZZ: 2-3, XX: unknown, YY: 2-3');
+    // All missing → incomplete.
+    expect(combineBasisMappings({}, { requireAll: true }).incomplete).toContain('ZZ, XX, YY');
+    // A disagreement is still reported as a mismatch.
+    const other = [{ logical: 0, physical: 5 }, { logical: 1, physical: 6 }];
+    const mixed = combineBasisMappings({ ZZ: m, XX: other, YY: undefined }, { requireAll: true });
+    expect(mixed.mismatch).toContain('ZZ: 2-3, XX: 5-6, YY: unknown');
+    expect(mixed.mapping).toBeUndefined();
+    // Without requireAll (qulacs), a partial mapping stays "unknown", not an error.
+    expect(combineBasisMappings({ ZZ: m, XX: undefined, YY: m }).incomplete).toBeUndefined();
+  });
+
+  test('auto pair selection is physical-only: auto + logical is a setup error', () => {
+    // auto + logical → error naming both settings and the manual alternative.
+    for (const [pairs, mode] of [['auto', 'logical'], [' AUTO ', ' Logical ']]) {
+      const err = autoPairModeError(pairs, mode);
+      expect(err).toContain('BELL_QUBIT_PAIRS=auto');
+      expect(err).toContain('BELL_QUBIT_MODE=logical');
+      expect(err).toContain('manually');
+    }
+    // auto with the mode unset (or empty) or physical → allowed, as before.
+    expect(autoPairModeError('auto', undefined)).toBeNull();
+    expect(autoPairModeError('auto', '')).toBeNull();
+    expect(autoPairModeError('auto', 'physical')).toBeNull();
+    // Manual pairs with logical (or physical) → allowed.
+    expect(autoPairModeError('0-1', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1,2-3', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1', 'physical')).toBeNull();
+    // Spec not enabled (pairs unset) → nothing to reject.
+    expect(autoPairModeError(undefined, 'logical')).toBeNull();
   });
 });

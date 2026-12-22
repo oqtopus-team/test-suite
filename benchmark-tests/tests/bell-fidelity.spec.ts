@@ -16,11 +16,19 @@
  *   BELL_QUBIT_PAIRS  — comma-separated qubit pairs (e.g. "0-1,2-3"), or "auto"
  *                        to pick the single coupling with the highest calibrated
  *                        fidelity in device_info and measure only that pair
- *                        (always in physical mode)
+ *                        (physical mode only: combined with
+ *                        BELL_QUBIT_MODE=logical it fails the run in setup)
  *   BELL_QUBIT_MODE   — "physical" (default) or "logical"
  *                        physical: gates target physical qubits directly (transpiler disabled)
  *                        logical:  transpiler maps logical → physical qubits
  *   BELL_SHOTS        — shots per basis (default: 1000)
+ *   BELL_OPTIMIZATION_LEVEL — Qiskit optimization_level for logical mode on
+ *                        a real device (0–3, default: 2; ignored on qulacs).
+ *                        Logical jobs send it explicitly, with a fixed
+ *                        seed_transpiler: an empty transpiler_info takes the
+ *                        engine default (level 1), which keeps the trivial
+ *                        layout so the physical pair always equals the
+ *                        logical pair.
  *   BELL_ENFORCE_THRESHOLD — "false" records whether each pair passes
  *                        `bell_fidelity.min_fidelity` but does not fail the test
  *                        (so low fidelity is not retried). Anything else,
@@ -46,12 +54,16 @@ import { runSamplingJob, fetchTranspileResult, type SubmitParams } from '../help
 import { resolveDeviceInfo } from '../helpers/device-info';
 import {
   AUTO_PAIR,
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
   combineBasisMappings,
   bellStateFidelity,
   bestCoupling,
   invalidCounts,
+  bellTranspilerInfo,
+  parseOptimizationLevel,
+  usesLogicalTranspiler,
   checkPairsAgainstCouplings,
   directedCouplings,
   extractTopology,
@@ -88,6 +100,15 @@ const USE_PHYSICAL = QUBIT_MODE === 'physical' && DEVICE_ID !== 'qulacs';
 const MANUAL = !AUTO && QUBIT_PAIRS_RAW.trim() !== '';
 const MANUAL_PARSE = MANUAL ? parseManualPairs(QUBIT_PAIRS_RAW) : { pairs: [] as QubitPair[] };
 const PAIR_SELECTION = AUTO ? 'auto' : `manual (${QUBIT_PAIRS_RAW.trim()})`;
+// `auto` is physical-only: combined with BELL_QUBIT_MODE=logical it fails the
+// run in setup, before the device is read or any job is sent.
+const AUTO_MODE_ERROR = autoPairModeError(QUBIT_PAIRS_RAW, process.env.BELL_QUBIT_MODE);
+// Logical mode on a real device transpiles with an explicit optimization
+// level (see DEFAULT_LOGICAL_OPTIMIZATION_LEVEL); an invalid value fails the
+// run. qulacs keeps the empty transpiler_info in either mode.
+const LOGICAL_TRANSPILE = usesLogicalTranspiler(QUBIT_MODE, DEVICE_ID);
+const OPT_LEVEL = parseOptimizationLevel(process.env.BELL_OPTIMIZATION_LEVEL);
+const LOGICAL_OPT_LEVEL = LOGICAL_TRANSPILE ? OPT_LEVEL.level ?? null : null;
 
 // Shared state: set by beforeAll, checked by each test. A failed test
 // restarts the worker and beforeAll runs again, so these are recomputed.
@@ -178,7 +199,11 @@ function measuredPhysicalQubits(qasm: string): (number | undefined)[] {
 
 /** Build submission params for a Bell fidelity measurement. */
 function submitParams(pair: QubitPair, basis: BellBasis): SubmitParams {
-  const transpiler_info = USE_PHYSICAL ? { transpiler_lib: null } : {};
+  // Physical mode skips the transpiler. Logical mode on a real device names
+  // the transpiler, its level and a fixed seed: `{}` would take the engine
+  // default (level 1), whose trivial layout maps each logical qubit to the
+  // same-numbered physical qubit. qulacs keeps `{}`.
+  const transpiler_info = bellTranspilerInfo(QUBIT_MODE, DEVICE_ID, LOGICAL_OPT_LEVEL);
 
   return {
     name: `bell-fidelity-${pair[0]}-${pair[1]}-${basis.toLowerCase()}`,
@@ -213,9 +238,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
   // run the requested measurement.
   test.beforeAll(async () => {
     console.log(`[bell] Pair selection: ${PAIR_SELECTION}`);
+    if (LOGICAL_OPT_LEVEL != null) {
+      console.log(`[bell] logical mode: transpiler qiskit, optimization_level=${LOGICAL_OPT_LEVEL}`);
+    }
     if (pairError) console.error(`[bell] qubit pair check failed: ${pairError}`);
     const ctx = await request.newContext();
     try {
+      if (AUTO_MODE_ERROR) throw new Error(AUTO_MODE_ERROR);
+      if (LOGICAL_TRANSPILE && OPT_LEVEL.error) throw new Error(OPT_LEVEL.error);
       await inspectDevice(ctx);
     } catch (e) {
       setupError = e instanceof Error ? e.message : String(e);
@@ -229,6 +259,7 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         pair_selection: PAIR_SELECTION,
         pairs: (selected ? [selected.pair] : pairs).map(([c, t]) => `${c}-${t}`),
         shots: SHOTS,
+        optimization_level: LOGICAL_OPT_LEVEL,
         selected,
         setup_error: setupError || null,
         pair_error: pairError || null,
@@ -298,9 +329,6 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     }
 
     if (AUTO) {
-      if (process.env.BELL_QUBIT_MODE === 'logical') {
-        console.warn('[bell] BELL_QUBIT_PAIRS=auto always runs in physical mode');
-      }
       selected = bestCoupling(deviceInfo);
       if (!selected) {
         skipReason =
@@ -441,16 +469,19 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       // requested pair itself when the circuit ran untranspiled; otherwise it
       // is reported as unknown rather than guessed. In logical mode the three
       // bases must land on the same physical pair: if their known mappings
-      // disagree, F would mix different hardware, so the pair fails.
+      // disagree, F would mix different hardware, so the pair fails. On a
+      // real device all three mappings are required: a missing one fails the
+      // pair too, since the shared pair cannot be confirmed.
       let qubit_mapping: QubitMapping[] | undefined;
       if (QUBIT_MODE === 'logical') {
-        const combined = combineBasisMappings(mappings);
+        const combined = combineBasisMappings(mappings, { requireAll: LOGICAL_TRANSPILE });
         for (const basis of BELL_BASES) {
           if (bases[basis]) bases[basis]!.physical_pair = combined.perBasis[basis];
         }
-        if (combined.mismatch) {
-          errors.push(combined.mismatch);
-          console.error(`[bell] ${combined.mismatch}`);
+        const mappingError = combined.mismatch ?? combined.incomplete;
+        if (mappingError) {
+          errors.push(mappingError);
+          console.error(`[bell] ${mappingError}`);
         } else if (combined.mapping) {
           qubit_mapping = combined.mapping;
         } else {
