@@ -705,7 +705,7 @@ wheels = [
 
 [[package]]
 name = "test-suite"
-version = "1.0.42"
+version = "1.0.43"
 source = { virtual = "." }
 
 [package.dev-dependencies]
