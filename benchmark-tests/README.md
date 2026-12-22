@@ -119,7 +119,23 @@ is read from its `device_info.json` entry.
 Every basis's sampling result is validated before it is scored: every outcome
 label must be a 2-bit binary string and every count a non-negative integer
 (with a positive total). A malformed result in any basis fails the pair and
-its reason is shown in the summary. In logical mode the Physical Qubit Pair comes from the transpile
+its reason is shown in the summary.
+
+The summary labels the pair columns by how the circuits addressed the qubits:
+
+- Physical mode on a real device: the circuits use the physical qubits
+  directly (`$n`, no transpiler), so the requested pair is measured as is and
+  the summary shows a single **Physical Pair** column.
+- Logical mode on a real device: **Logical Pair (requested)** and
+  **Physical Pair (measured)**, the pair the transpiler placed it on.
+- `qulacs` (in either mode): the circuits use a virtual register, so the
+  summary shows **Logical Pair (requested)** and **Physical Pair (measured)**
+  with `n/a (simulator)`, since a simulator has no physical placement.
+
+Only the labels differ: `bell-fidelity.json` (including `qubit_mode`, `pair`
+and `physical_pair`) is unchanged.
+
+In logical mode the Physical Pair (measured) comes from the transpile
 mapping of each basis job, and the transpiler places each of the three jobs on
 its own:
 

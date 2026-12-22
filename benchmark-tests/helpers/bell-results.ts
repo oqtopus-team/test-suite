@@ -19,7 +19,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { BellBasis, BellExpectations, BestCoupling, QubitPair, Topology } from './bell-fidelity';
+import {
+  SIMULATOR_DEVICE,
+  usesPhysicalQubits,
+  type BellBasis,
+  type BellExpectations,
+  type BestCoupling,
+  type QubitPair,
+  type Topology,
+} from './bell-fidelity';
 
 const RESULTS_DIR = join(__dirname, '..', 'results');
 const ENTRY_DIR = join(RESULTS_DIR, 'bell');
@@ -156,8 +164,20 @@ function readResults(run: BellRun): BellResult[] {
   return results.sort((a, b) => rank(a.pair) - rank(b.pair) || a.pair.localeCompare(b.pair));
 }
 
-/** Markdown summary for GITHUB_STEP_SUMMARY. */
-function renderSummary(run: BellRun, results: BellResult[]): string {
+/**
+ * Markdown summary for GITHUB_STEP_SUMMARY.
+ *
+ * The pair columns depend on whether the circuits addressed physical qubits
+ * directly (`usesPhysicalQubits`: physical mode on a real device). Then the
+ * requested pair is measured as is, so there is a single physical column.
+ * Otherwise (logical mode, or the `qulacs` simulator in either mode) the
+ * requested pair is a logical pair, shown next to the physical pair it was
+ * measured on; the simulator has no physical placement (`n/a (simulator)`).
+ * Display only: `bell-fidelity.json` is unchanged.
+ */
+export function renderSummary(run: BellRun, results: BellResult[]): string {
+  const logical = !usesPhysicalQubits(run.qubit_mode, run.device);
+  const simulator = run.device === SIMULATOR_DEVICE;
   const lines: string[] = [];
   lines.push('## Bell Pair Fidelity Results');
   lines.push('');
@@ -187,15 +207,14 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('> No results collected.');
   } else {
     const num = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(4));
-    lines.push(
-      '| Logical Qubit Pair | Physical Qubit Pair | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
-    );
-    lines.push(
-      '|:------------------:|:-------------------:|:----------:|:----:|:----:|:----:|:---------:|:------:|',
-    );
+    const pairHeader = logical ? '| Logical Pair (requested) | Physical Pair (measured) |' : '| Physical Pair |';
+    const pairAlign = logical ? '|:------------------------:|:------------------------:|' : '|:-------------:|';
+    lines.push(`${pairHeader} Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |`);
+    lines.push(`${pairAlign}:----------:|:----:|:----:|:----:|:---------:|:------:|`);
     // When the bases ran on different physical pairs (logical mode), show
     // each basis's pair instead of a single one.
     const physicalOf = (r: BellResult) => {
+      if (simulator) return 'n/a (simulator)';
       if (r.physical_pair) return r.physical_pair;
       const perBasis = (['ZZ', 'XX', 'YY'] as const).map((b) => [b, r.bases[b]?.physical_pair] as const);
       const known = new Set(perBasis.map(([, p]) => p).filter(Boolean));
@@ -206,8 +225,9 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     for (const r of results) {
       const icon = r.error ? `❌ ${r.error}` : r.pass ? '✅' : '❌';
       const e = r.expectations;
+      const pairCells = logical ? `| ${r.pair} | ${physicalOf(r)} |` : `| ${r.pair} |`;
       lines.push(
-        `| ${r.pair} | ${physicalOf(r)} | ${num(r.fidelity)} | ` +
+        `${pairCells} ${num(r.fidelity)} | ` +
           `${num(e?.zz ?? r.bases.ZZ?.expectation)} | ${num(e?.xx ?? r.bases.XX?.expectation)} | ` +
           `${num(e?.yy ?? r.bases.YY?.expectation)} | ${Number.isFinite(r.threshold) ? r.threshold : '—'} | ${icon} |`,
       );
@@ -217,8 +237,8 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('');
     lines.push('<details><summary>Counts per basis</summary>');
     lines.push('');
-    lines.push('| Logical Qubit Pair | ZZ | XX | YY |');
-    lines.push('|:------------------:|:--:|:--:|:--:|');
+    lines.push(`${logical ? '| Logical Pair (requested) |' : '| Physical Pair |'} ZZ | XX | YY |`);
+    lines.push(`${logical ? '|:------------------------:|' : '|:-------------:|'}:--:|:--:|:--:|`);
     const fmt = (c: unknown) =>
       c != null && typeof c === 'object' && !Array.isArray(c)
         ? Object.entries(c as Record<string, unknown>)
