@@ -64,6 +64,7 @@ import {
   bellTranspilerInfo,
   parseOptimizationLevel,
   usesLogicalTranspiler,
+  usesPhysicalQubits,
   checkPairsAgainstCouplings,
   directedCouplings,
   extractTopology,
@@ -95,7 +96,7 @@ const AUTO = QUBIT_PAIRS_RAW.trim().toLowerCase() === AUTO_PAIR;
 const QUBIT_MODE = (AUTO ? 'physical' : process.env.BELL_QUBIT_MODE ?? 'physical') as
   | 'physical'
   | 'logical';
-const USE_PHYSICAL = QUBIT_MODE === 'physical' && DEVICE_ID !== 'qulacs';
+const USE_PHYSICAL = usesPhysicalQubits(QUBIT_MODE, DEVICE_ID);
 // Manual mode: pairs are listed explicitly rather than auto-selected.
 const MANUAL = !AUTO && QUBIT_PAIRS_RAW.trim() !== '';
 const MANUAL_PARSE = MANUAL ? parseManualPairs(QUBIT_PAIRS_RAW) : { pairs: [] as QubitPair[] };

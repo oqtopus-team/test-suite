@@ -19,7 +19,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { BellBasis, BellExpectations, BestCoupling, QubitPair, Topology } from './bell-fidelity';
+import {
+  SIMULATOR_DEVICE,
+  usesPhysicalQubits,
+  type BellBasis,
+  type BellExpectations,
+  type BestCoupling,
+  type QubitPair,
+  type Topology,
+} from './bell-fidelity';
 
 const RESULTS_DIR = join(__dirname, '..', 'results');
 const ENTRY_DIR = join(RESULTS_DIR, 'bell');
@@ -159,13 +167,17 @@ function readResults(run: BellRun): BellResult[] {
 /**
  * Markdown summary for GITHUB_STEP_SUMMARY.
  *
- * The pair columns are labelled by qubit mode. Logical mode shows the
- * requested logical pair and the physical pair it was measured on; physical
- * mode measures the requested pair as is, so it has a single physical column.
- * Display only: the keys of `bell-fidelity.json` are unchanged.
+ * The pair columns depend on whether the circuits addressed physical qubits
+ * directly (`usesPhysicalQubits`: physical mode on a real device). Then the
+ * requested pair is measured as is, so there is a single physical column.
+ * Otherwise (logical mode, or the `qulacs` simulator in either mode) the
+ * requested pair is a logical pair, shown next to the physical pair it was
+ * measured on; the simulator has no physical placement (`n/a (simulator)`).
+ * Display only: `bell-fidelity.json` is unchanged.
  */
 export function renderSummary(run: BellRun, results: BellResult[]): string {
-  const logical = run.qubit_mode === 'logical';
+  const logical = !usesPhysicalQubits(run.qubit_mode, run.device);
+  const simulator = run.device === SIMULATOR_DEVICE;
   const lines: string[] = [];
   lines.push('## Bell Pair Fidelity Results');
   lines.push('');
@@ -202,6 +214,7 @@ export function renderSummary(run: BellRun, results: BellResult[]): string {
     // When the bases ran on different physical pairs (logical mode), show
     // each basis's pair instead of a single one.
     const physicalOf = (r: BellResult) => {
+      if (simulator) return 'n/a (simulator)';
       if (r.physical_pair) return r.physical_pair;
       const perBasis = (['ZZ', 'XX', 'YY'] as const).map((b) => [b, r.bases[b]?.physical_pair] as const);
       const known = new Set(perBasis.map(([, p]) => p).filter(Boolean));

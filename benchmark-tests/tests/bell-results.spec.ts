@@ -2,22 +2,24 @@
  * Unit tests for the Bell fidelity Job Summary — no API or device needed, so
  * they run on every benchmark job (unlike the opt-in bell-fidelity.spec.ts).
  *
- * The pair columns are labelled by qubit mode: logical mode shows the
- * requested logical pair and the measured physical pair, physical mode a
- * single physical pair column.
+ * The pair columns depend on whether the circuits addressed physical qubits
+ * directly: physical mode on a real device shows a single physical pair
+ * column; logical mode, and the qulacs simulator in either mode, show the
+ * requested logical pair and the measured physical pair (`n/a (simulator)` on
+ * qulacs, which has no physical placement).
  */
 
 import { test, expect } from '@playwright/test';
 import { renderSummary, type BellResult, type BellRun } from '../helpers/bell-results';
 
-function run(qubit_mode: BellRun['qubit_mode']): BellRun {
+function run(qubit_mode: BellRun['qubit_mode'], device = 'A-II'): BellRun {
   return {
-    device: 'A-II',
+    device,
     qubit_mode,
     pair_selection: 'manual',
     pairs: ['2-3'],
     shots: 1000,
-    optimization_level: qubit_mode === 'logical' ? 2 : null,
+    optimization_level: qubit_mode === 'logical' && device !== 'qulacs' ? 2 : null,
     selected: null,
     setup_error: null,
     pair_error: null,
@@ -97,4 +99,23 @@ test.describe('renderSummary pair labels', () => {
 
     expect(summary).not.toContain('Logical');
   });
+
+  for (const mode of ['physical', 'logical'] as const) {
+    test(`qulacs (${mode} mode) shows the requested pair as logical and no physical placement`, () => {
+      // qulacs runs a virtual-register circuit in either mode; its result has
+      // no physical pair (physical_pair is null in bell-fidelity.json).
+      const summary = renderSummary(run(mode, 'qulacs'), [result(null)]);
+
+      const [head, row] = table(summary, '| Logical Pair (requested) |');
+      expect(cells(head).slice(0, 3)).toEqual(['Logical Pair (requested)', 'Physical Pair (measured)', 'Fidelity F']);
+      expect(cells(row).slice(0, 3)).toEqual(['2-3', 'n/a (simulator)', '0.5800']);
+
+      const [countsHead, countsRow] = table(summary, '| Logical Pair (requested) | ZZ |');
+      expect(cells(countsHead)).toEqual(['Logical Pair (requested)', 'ZZ', 'XX', 'YY']);
+      expect(cells(countsRow)[0]).toBe('2-3');
+
+      expect(summary).not.toContain('| Physical Pair |');
+      expect(summary).not.toContain('unknown');
+    });
+  }
 });

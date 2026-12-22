@@ -255,13 +255,25 @@ export function parseOptimizationLevel(
   return { level: Number(v) };
 }
 
+/** Device id of the simulator, which has no physical qubit placement. */
+export const SIMULATOR_DEVICE = 'qulacs';
+
+/**
+ * Whether the circuits address physical qubits directly (`$n`, no
+ * transpiler): physical mode on a real device only. On the `qulacs`
+ * simulator physical mode still uses a virtual register (as in logical mode).
+ */
+export function usesPhysicalQubits(qubitMode: string, deviceId: string): boolean {
+  return qubitMode === 'physical' && deviceId !== SIMULATOR_DEVICE;
+}
+
 /**
  * Whether jobs are transpiled with an explicit Qiskit level: logical mode on
  * a real device only. The `qulacs` simulator keeps the empty
  * `transpiler_info` it always had, in either mode.
  */
 export function usesLogicalTranspiler(qubitMode: string, deviceId: string): boolean {
-  return qubitMode === 'logical' && deviceId !== 'qulacs';
+  return qubitMode === 'logical' && deviceId !== SIMULATOR_DEVICE;
 }
 
 /**
@@ -291,7 +303,7 @@ export function bellTranspilerInfo(
   deviceId: string,
   level: number | null,
 ): Record<string, unknown> {
-  if (qubitMode === 'physical' && deviceId !== 'qulacs') return { transpiler_lib: null };
+  if (usesPhysicalQubits(qubitMode, deviceId)) return { transpiler_lib: null };
   if (usesLogicalTranspiler(qubitMode, deviceId) && level != null) {
     return logicalTranspilerInfo(level);
   }
