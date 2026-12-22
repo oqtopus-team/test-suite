@@ -156,8 +156,16 @@ function readResults(run: BellRun): BellResult[] {
   return results.sort((a, b) => rank(a.pair) - rank(b.pair) || a.pair.localeCompare(b.pair));
 }
 
-/** Markdown summary for GITHUB_STEP_SUMMARY. */
-function renderSummary(run: BellRun, results: BellResult[]): string {
+/**
+ * Markdown summary for GITHUB_STEP_SUMMARY.
+ *
+ * The pair columns are labelled by qubit mode. Logical mode shows the
+ * requested logical pair and the physical pair it was measured on; physical
+ * mode measures the requested pair as is, so it has a single physical column.
+ * Display only: the keys of `bell-fidelity.json` are unchanged.
+ */
+export function renderSummary(run: BellRun, results: BellResult[]): string {
+  const logical = run.qubit_mode === 'logical';
   const lines: string[] = [];
   lines.push('## Bell Pair Fidelity Results');
   lines.push('');
@@ -187,12 +195,10 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('> No results collected.');
   } else {
     const num = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(4));
-    lines.push(
-      '| Logical Qubit Pair | Physical Qubit Pair | Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |',
-    );
-    lines.push(
-      '|:------------------:|:-------------------:|:----------:|:----:|:----:|:----:|:---------:|:------:|',
-    );
+    const pairHeader = logical ? '| Logical Pair (requested) | Physical Pair (measured) |' : '| Physical Pair |';
+    const pairAlign = logical ? '|:------------------------:|:------------------------:|' : '|:-------------:|';
+    lines.push(`${pairHeader} Fidelity F | ⟨ZZ⟩ | ⟨XX⟩ | ⟨YY⟩ | Threshold | Result |`);
+    lines.push(`${pairAlign}:----------:|:----:|:----:|:----:|:---------:|:------:|`);
     // When the bases ran on different physical pairs (logical mode), show
     // each basis's pair instead of a single one.
     const physicalOf = (r: BellResult) => {
@@ -206,8 +212,9 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     for (const r of results) {
       const icon = r.error ? `❌ ${r.error}` : r.pass ? '✅' : '❌';
       const e = r.expectations;
+      const pairCells = logical ? `| ${r.pair} | ${physicalOf(r)} |` : `| ${r.pair} |`;
       lines.push(
-        `| ${r.pair} | ${physicalOf(r)} | ${num(r.fidelity)} | ` +
+        `${pairCells} ${num(r.fidelity)} | ` +
           `${num(e?.zz ?? r.bases.ZZ?.expectation)} | ${num(e?.xx ?? r.bases.XX?.expectation)} | ` +
           `${num(e?.yy ?? r.bases.YY?.expectation)} | ${Number.isFinite(r.threshold) ? r.threshold : '—'} | ${icon} |`,
       );
@@ -217,8 +224,8 @@ function renderSummary(run: BellRun, results: BellResult[]): string {
     lines.push('');
     lines.push('<details><summary>Counts per basis</summary>');
     lines.push('');
-    lines.push('| Logical Qubit Pair | ZZ | XX | YY |');
-    lines.push('|:------------------:|:--:|:--:|:--:|');
+    lines.push(`${logical ? '| Logical Pair (requested) |' : '| Physical Pair |'} ZZ | XX | YY |`);
+    lines.push(`${logical ? '|:------------------------:|' : '|:-------------:|'}:--:|:--:|:--:|`);
     const fmt = (c: unknown) =>
       c != null && typeof c === 'object' && !Array.isArray(c)
         ? Object.entries(c as Record<string, unknown>)
