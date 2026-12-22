@@ -298,7 +298,8 @@ pair's `error` and in that variant's `error`. With `both`, this covers a job
 whose result has no `raw_counts` (an engine or Mitigator that does not expose
 mitigation details; use `BELL_MITIGATION=none` on such an engine) and a job
 without mitigated counts. The pair's `fidelity` / `expectations` / `pass` still show the raw result
-when raw was computed (only a physical mapping mismatch in logical mode
+when raw was computed (only a logical-mode mapping problem, where the bases
+ran on different physical pairs or a basis has no mapping on a real device,
 empties them, with `pass: false`). Mitigated counts are integers truncated by the
 engine, so their total can be slightly below `BELL_SHOTS`; expectations are
 normalised by the actual total.
@@ -342,7 +343,9 @@ saying why.
 With mitigation on, the Job Summary shows one row per variant (`none (raw)` and
 `pseudo_inverse`), each with its own Result; the row that fails the test is
 marked `verdict`, and a pair error is shown on the first row. The counts table
-lists both variants.
+lists both variants. The pair columns are the same as without mitigation
+(`Physical Pair` in physical mode on a real device; otherwise
+`Logical Pair (requested)` and `Physical Pair (measured)`).
 
 `tests/bell-fidelity-mock.spec.ts` runs `bell-fidelity.spec.ts` end to end
 against a mock User-API (`helpers/mock-user-api.ts`) for `both`, `none` and
