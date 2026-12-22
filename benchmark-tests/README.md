@@ -298,9 +298,14 @@ pair's `error` and in that variant's `error`. With `both`, this covers a job
 whose result has no `raw_counts` (an engine or Mitigator that does not expose
 mitigation details; use `BELL_MITIGATION=none` on such an engine) and a job
 without mitigated counts. The pair's `fidelity` / `expectations` / `pass` still show the raw result
-when raw was computed (only a logical-mode mapping problem, where the bases
-ran on different physical pairs or a basis has no mapping on a real device,
-empties them, with `pass: false`). Mitigated counts are integers truncated by the
+when raw was computed. The exception is a logical-mode mapping problem: the
+bases ran on different physical pairs (mismatch), or a basis has no qubit
+mapping on a real device (incomplete). Then no F belongs to a confirmed
+physical pair, so the pair fails and the pair's `fidelity` / `expectations`
+are `null` with `pass: false`, and **both** `raw` and `mitigated` have
+`fidelity`, `expectations` and `pass` set to `null` (their `counts` per basis
+are kept, and `error` says they were not scored). The Job Summary then shows
+`—` for F and ❌ on both rows. Mitigated counts are integers truncated by the
 engine, so their total can be slightly below `BELL_SHOTS`; expectations are
 normalised by the actual total.
 
@@ -309,7 +314,8 @@ normalised by the actual total.
 of it were obtained (`mitigated` with `none`; `raw` with `pseudo_inverse` on an
 engine without mitigation details; either one when a job failed before it
 returned). A variant that was obtained only in part, or whose counts are
-malformed, has `fidelity`, `expectations` and `pass` set to `null` and `error`
+malformed, or that belongs to a pair with a logical-mode mapping problem (see
+above), has `fidelity`, `expectations` and `pass` set to `null` and `error`
 saying why.
 
 ```jsonc

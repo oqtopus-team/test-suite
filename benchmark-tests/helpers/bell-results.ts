@@ -146,6 +146,10 @@ export interface BellRun {
   topology: Topology | null;
 }
 
+/** Variant `error` when the bases are not known to share one physical pair. */
+export const MAPPING_NOT_CONFIRMED =
+  'not scored: the bases are not confirmed to share one physical pair (see the pair error)';
+
 /** What `buildPairResult` needs besides the evaluation. */
 export interface PairResultInput {
   pair: string;
@@ -158,8 +162,9 @@ export interface PairResultInput {
   errors: string[];
   /**
    * Logical mode: the bases ran on different physical pairs, or (on a real
-   * device) not every basis has a qubit mapping, so the raw F describes no
-   * confirmed single pair and the pair fields are left empty.
+   * device) not every basis has a qubit mapping, so no F describes a
+   * confirmed single pair: the pair fields and both variants are left
+   * unscored (counts are kept).
    */
   mismatch: boolean;
   bases: Partial<Record<BellBasis, BellBasisResult>>;
@@ -171,11 +176,26 @@ export interface PairResultInput {
  * The recorded result of a pair whose jobs all finished. The pair fields
  * (`fidelity`, `expectations`, `pass`) are the raw result whenever raw was
  * computed — also when the pair fails for another reason (e.g. missing
- * mitigated counts), which `error` and the test outcome report. Only a
- * mapping mismatch or incomplete mapping empties them (`pass: false`).
+ * mitigated counts), which `error` and the test outcome report.
+ *
+ * A mapping mismatch or incomplete mapping (`mismatch`) empties them
+ * (`pass: false`) and also clears `fidelity`, `expectations` and `pass` of
+ * both `raw` and `mitigated` (set to `null`, with `error` saying why), since
+ * neither variant's F belongs to a confirmed physical pair. Their counts
+ * per basis are kept.
  */
 export function buildPairResult(input: PairResultInput): BellResult {
   const { ev, mismatch, errors } = input;
+  const unscored = (v: BellVariant | null): BellVariant | null =>
+    v && mismatch
+      ? {
+          ...v,
+          fidelity: null,
+          expectations: null,
+          pass: null,
+          error: MAPPING_NOT_CONFIRMED + (v.error ? `; ${v.error}` : ''),
+        }
+      : v;
   return {
     pair: input.pair,
     physical_pair: input.physical_pair,
@@ -186,8 +206,8 @@ export function buildPairResult(input: PairResultInput): BellResult {
     pass: mismatch ? false : ev.pass,
     mitigation: input.mitigation,
     verdict: ev.verdict,
-    raw: ev.raw,
-    mitigated: ev.mitigated,
+    raw: unscored(ev.raw),
+    mitigated: unscored(ev.mitigated),
     bases: input.bases,
     qubit_mapping: input.qubit_mapping,
     ...(errors.length > 0 ? { error: errors.join('; ') } : {}),

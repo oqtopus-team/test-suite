@@ -21,8 +21,13 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BELL_BASES, bellStateFidelity, parityExpectation } from '../helpers/bell-fidelity';
-import { aggregateBellResults, type BellResult, type BellRun } from '../helpers/bell-results';
+import { BELL_BASES, bellStateFidelity, parityExpectation, type BellBasis } from '../helpers/bell-fidelity';
+import {
+  aggregateBellResults,
+  MAPPING_NOT_CONFIRMED,
+  type BellResult,
+  type BellRun,
+} from '../helpers/bell-results';
 import { startMockUserApi, type BellFixture } from '../helpers/mock-user-api';
 
 const FIXTURE = JSON.parse(
@@ -43,11 +48,21 @@ interface MockRun {
   output: string;
   submitted: { name: string; mitigation_info: unknown }[];
   json: BellRun & { results: BellResult[] };
+  summary: string;
 }
 
 /** Run the Bell spec for pair 2-4 against the mock and return its JSON. */
-async function runSpec(mitigation: string, { exposeRawCounts = true, enforce = 'false' } = {}): Promise<MockRun> {
-  const api = await startMockUserApi(FIXTURE, { exposeRawCounts });
+async function runSpec(
+  mitigation: string,
+  {
+    exposeRawCounts = true,
+    enforce = 'false',
+    qubitPairs = FIXTURE.pair.join('-'),
+    qubitMode = 'physical',
+    transpileMappings = {} as Partial<Record<BellBasis, [number, number] | null>>,
+  } = {},
+): Promise<MockRun> {
+  const api = await startMockUserApi(FIXTURE, { exposeRawCounts, transpileMappings });
   const dir = mkdtempSync(join(tmpdir(), 'bell-mock-'));
   try {
     const { exitCode, output } = await new Promise<{ exitCode: number | null; output: string }>((resolve, reject) => {
@@ -63,8 +78,8 @@ async function runSpec(mitigation: string, { exposeRawCounts = true, enforce = '
             USER_API_ENDPOINT: api.url,
             Q_API_TOKEN: 'mock-token',
             DEVICE_ID: FIXTURE.device_id,
-            BELL_QUBIT_PAIRS: FIXTURE.pair.join('-'),
-            BELL_QUBIT_MODE: 'physical',
+            BELL_QUBIT_PAIRS: qubitPairs,
+            BELL_QUBIT_MODE: qubitMode,
             BELL_SHOTS: String(FIXTURE.shots),
             BELL_MITIGATION: mitigation,
             BELL_ENFORCE_THRESHOLD: enforce,
@@ -80,7 +95,8 @@ async function runSpec(mitigation: string, { exposeRawCounts = true, enforce = '
     });
     aggregateBellResults(dir);
     const json = JSON.parse(readFileSync(join(dir, 'bell-fidelity.json'), 'utf-8'));
-    return { exitCode, output, submitted: [...api.submitted], json };
+    const summary = readFileSync(join(dir, 'bell-fidelity-summary.md'), 'utf-8');
+    return { exitCode, output, submitted: [...api.submitted], json, summary };
   } finally {
     await api.close();
     rmSync(dir, { recursive: true, force: true });
@@ -189,5 +205,70 @@ test.describe('Bell fidelity with the A-II fixture (mock API)', () => {
     expect(b.mitigated?.fidelity).toBeCloseTo(MITIGATED_F, 10);
     // A missing required variant fails the pair even when report-only.
     expect(both.exitCode).not.toBe(0);
+  });
+
+  // Logical mode on a real device: the transpiler places each basis job, and
+  // all three must be known to share one physical pair (#135). When they are
+  // not, neither variant's F belongs to a pair: the pair fields and both
+  // variants are unscored (counts kept) and no row of the summary passes.
+  const mappingCases: { name: string; mappings: Partial<Record<BellBasis, [number, number] | null>>; error: string }[] = [
+    { name: 'XX mapping missing (incomplete)', mappings: { ZZ: [2, 4], XX: null, YY: [2, 4] }, error: 'no qubit mapping for XX' },
+    { name: 'XX on another pair (mismatch)', mappings: { ZZ: [2, 4], XX: [2, 5], YY: [2, 4] }, error: 'XX: 2-5' },
+  ];
+  for (const c of mappingCases) {
+    test(`logical, both, ${c.name}: no F and no pass in the JSON or the summary`, async () => {
+      const run = await runSpec('both', { qubitPairs: '0-1', qubitMode: 'logical', transpileMappings: c.mappings });
+      expect(run.submitted).toHaveLength(3);
+      const r = run.json.results[0];
+      expect(r.pair).toBe('0-1');
+      expect(r.error).toContain(c.error);
+      // Pair fields.
+      expect(r.fidelity).toBeNull();
+      expect(r.expectations).toBeNull();
+      expect(r.pass).toBe(false);
+      // Both variants: no aggregate, no verdict, counts kept.
+      for (const [name, key] of [['raw', 'raw_counts'], ['mitigated', 'mitigated_counts']] as const) {
+        const v = r[name]!;
+        expect(v).not.toBeNull();
+        expect(v.fidelity).toBeNull();
+        expect(v.expectations).toBeNull();
+        expect(v.pass).toBeNull();
+        expect(v.error).toBe(MAPPING_NOT_CONFIRMED);
+        for (const b of BELL_BASES) expect(v.counts[b]).toEqual(FIXTURE.bases[b][key]);
+      }
+      // A mapping error fails the pair even when report-only.
+      expect(run.exitCode).not.toBe(0);
+
+      // Summary: both comparison rows show no F and fail; nothing passes.
+      const lines = run.summary.split('\n');
+      const header = lines.findIndex((l) => l.startsWith('| Logical Pair (requested) | Physical Pair (measured) | Readout Mitigation |'));
+      expect(header).toBeGreaterThanOrEqual(0);
+      const rows = [lines[header + 2], lines[header + 3]].map((l) => l.split('|').slice(1, -1).map((x) => x.trim()));
+      expect(rows.map((row) => row[2])).toEqual(['none (raw) — verdict', 'pseudo_inverse']);
+      for (const row of rows) {
+        expect(row[0]).toBe('0-1');
+        expect(row.slice(3, 7)).toEqual(['—', '—', '—', '—']); // F, ⟨ZZ⟩, ⟨XX⟩, ⟨YY⟩
+        expect(row[8].startsWith('❌')).toBe(true);
+      }
+      expect(rows[0][8]).toContain(c.error);
+      expect(rows[1][8]).toContain(MAPPING_NOT_CONFIRMED);
+      expect(run.summary).not.toContain('✅');
+    });
+  }
+
+  test('logical, both, all three bases on 2-4: scored as usual', async () => {
+    const run = await runSpec('both', {
+      qubitPairs: '0-1',
+      qubitMode: 'logical',
+      transpileMappings: { ZZ: [2, 4], XX: [2, 4], YY: [2, 4] },
+    });
+    const r = run.json.results[0];
+    expect(r.error).toBeUndefined();
+    expect(r.physical_pair).toBe('2-4');
+    expect(r.fidelity).toBeCloseTo(RAW_F, 10);
+    expect(r.raw?.fidelity).toBeCloseTo(RAW_F, 10);
+    expect(r.mitigated?.fidelity).toBeCloseTo(MITIGATED_F, 10);
+    expect(r.mitigated?.pass).toBe(true);
+    expect(run.exitCode).toBe(0);
   });
 });

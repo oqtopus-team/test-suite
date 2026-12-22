@@ -15,6 +15,12 @@
  * is true (oqtopus-engine #139). With `exposeRawCounts: false` the result has
  * no mitigation details, like an engine without #139. A job without
  * mitigation gets the raw counts.
+ *
+ * `transpileMappings` gives, per basis, the physical pair (control, target)
+ * the transpiler placed the logical pair on; a job of a basis with a mapping
+ * gets a `transpile_result` URL returning
+ * `virtual_physical_mapping.qubit_mapping`, and a basis without one (or
+ * `null`) gets no transpile result, as when the engine returns none.
  */
 
 import { createServer, type Server } from 'node:http';
@@ -38,15 +44,20 @@ export interface MockUserApi {
 
 export async function startMockUserApi(
   fixture: BellFixture,
-  { exposeRawCounts = true }: { exposeRawCounts?: boolean } = {},
+  {
+    exposeRawCounts = true,
+    transpileMappings = {},
+  }: { exposeRawCounts?: boolean; transpileMappings?: Partial<Record<BellBasis, [number, number] | null>> } = {},
 ): Promise<MockUserApi> {
   const jobs = new Map<string, { name?: string; mitigation_info?: Record<string, unknown> }>();
   const submitted: MockUserApi['submitted'] = [];
   let next = 0;
   let base = '';
 
+  const basisOf = (job: { name?: string }) => (job.name ?? '').split('-').pop()?.toUpperCase() as BellBasis;
+
   const resultOf = (job: { name?: string; mitigation_info?: Record<string, unknown> }) => {
-    const basis = (job.name ?? '').split('-').pop()?.toUpperCase() as BellBasis;
+    const basis = basisOf(job);
     const data = fixture.bases[basis];
     if (!data) return { error: `unknown basis in job name ${job.name}` };
     if (!job.mitigation_info?.ro_error_mitigation) return { sampling: { counts: data.raw_counts } };
@@ -91,7 +102,25 @@ export async function startMockUserApi(
           submitted.push({ name: params.name ?? '', mitigation_info: params.mitigation_info });
           return send({});
         }
-        return send({ job_id: job[1], status: 'succeeded', job_info: { result: `${base}/result/${job[1]}` } });
+        const mapped = transpileMappings[basisOf(jobs.get(job[1])!)];
+        return send({
+          job_id: job[1],
+          status: 'succeeded',
+          job_info: {
+            result: `${base}/result/${job[1]}`,
+            ...(mapped ? { transpile_result: `${base}/transpile/${job[1]}` } : {}),
+          },
+        });
+      }
+      const transpile = url.match(/^\/transpile\/([^/]+)$/);
+      if (transpile && jobs.has(transpile[1])) {
+        const mapped = transpileMappings[basisOf(jobs.get(transpile[1])!)];
+        if (!mapped) return send({ error: 'no transpile result' }, 404);
+        return send({
+          transpiled_program: null,
+          stats: null,
+          virtual_physical_mapping: { qubit_mapping: { '0': mapped[0], '1': mapped[1] } },
+        });
       }
       const result = url.match(/^\/result\/([^/]+)$/);
       if (result && jobs.has(result[1])) return send(resultOf(jobs.get(result[1])!));

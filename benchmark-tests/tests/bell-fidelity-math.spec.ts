@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import {
   aggregateBellResults,
   buildPairResult,
+  MAPPING_NOT_CONFIRMED,
   recordBellResult,
   recordBellRun,
   type BellResult,
@@ -481,6 +482,14 @@ test.describe('Bell fidelity math (unit)', () => {
     expect(r.fidelity).toBeNull();
     expect(r.expectations).toBeNull();
     expect(r.pass).toBe(false);
+    // Neither variant is scored either; counts are kept.
+    for (const name of ['raw', 'mitigated'] as const) {
+      expect(r[name]?.fidelity).toBeNull();
+      expect(r[name]?.expectations).toBeNull();
+      expect(r[name]?.pass).toBeNull();
+      expect(r[name]?.error).toBe(MAPPING_NOT_CONFIRMED);
+      expect(r[name]?.counts).toEqual(IDEAL);
+    }
   });
 
   test('JSON: a pair without errors has no error key and raw pair fields', () => {
