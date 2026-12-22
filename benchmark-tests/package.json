@@ -8,6 +8,6 @@
   "devDependencies": {
     "@playwright/test": "^1.54.0",
     "dotenv": "^17.2.0",
-    "smol-toml": "^1.7.0"
+    "smol-toml": "^1.9.0"
   }
 }
