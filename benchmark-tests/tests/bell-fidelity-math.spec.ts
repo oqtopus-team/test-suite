@@ -10,6 +10,7 @@
 
 import { test, expect } from '@playwright/test';
 import {
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
   bellTranspilerInfo,
@@ -261,5 +262,25 @@ test.describe('Bell fidelity math (unit)', () => {
     expect(mixed.mapping).toBeUndefined();
     // Without requireAll (qulacs), a partial mapping stays "unknown", not an error.
     expect(combineBasisMappings({ ZZ: m, XX: undefined, YY: m }).incomplete).toBeUndefined();
+  });
+
+  test('auto pair selection is physical-only: auto + logical is a setup error', () => {
+    // auto + logical → error naming both settings and the manual alternative.
+    for (const [pairs, mode] of [['auto', 'logical'], [' AUTO ', ' Logical ']]) {
+      const err = autoPairModeError(pairs, mode);
+      expect(err).toContain('BELL_QUBIT_PAIRS=auto');
+      expect(err).toContain('BELL_QUBIT_MODE=logical');
+      expect(err).toContain('manually');
+    }
+    // auto with the mode unset (or empty) or physical → allowed, as before.
+    expect(autoPairModeError('auto', undefined)).toBeNull();
+    expect(autoPairModeError('auto', '')).toBeNull();
+    expect(autoPairModeError('auto', 'physical')).toBeNull();
+    // Manual pairs with logical (or physical) → allowed.
+    expect(autoPairModeError('0-1', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1,2-3', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1', 'physical')).toBeNull();
+    // Spec not enabled (pairs unset) → nothing to reject.
+    expect(autoPairModeError(undefined, 'logical')).toBeNull();
   });
 });

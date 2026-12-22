@@ -331,6 +331,27 @@ export function parseQubitPairs(value: string): QubitPair[] {
 /** Value of `BELL_QUBIT_PAIRS` that selects the best-calibrated coupling. */
 export const AUTO_PAIR = 'auto';
 
+/**
+ * Reject `BELL_QUBIT_PAIRS=auto` combined with `BELL_QUBIT_MODE=logical`.
+ * `auto` picks a physical coupling from `device_info` and always measures it
+ * in physical mode, so a logical-mode request would silently run as physical.
+ * Returns the error message, or `null` when the combination is allowed
+ * (`auto` with the mode unset or `physical`, or any manual pairs).
+ */
+export function autoPairModeError(
+  qubitPairs: string | undefined,
+  qubitMode: string | undefined,
+): string | null {
+  const auto = (qubitPairs ?? '').trim().toLowerCase() === AUTO_PAIR;
+  const logical = (qubitMode ?? '').trim().toLowerCase() === 'logical';
+  if (!auto || !logical) return null;
+  return (
+    'BELL_QUBIT_PAIRS=auto is for physical mode only and cannot be combined with ' +
+    'BELL_QUBIT_MODE=logical. To measure in logical mode, specify the pairs manually ' +
+    '(e.g. BELL_QUBIT_PAIRS=0-1).'
+  );
+}
+
 /** A coupling chosen from `device_info.couplings`. */
 export interface BestCoupling {
   pair: QubitPair;

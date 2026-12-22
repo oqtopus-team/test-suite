@@ -16,7 +16,8 @@
  *   BELL_QUBIT_PAIRS  — comma-separated qubit pairs (e.g. "0-1,2-3"), or "auto"
  *                        to pick the single coupling with the highest calibrated
  *                        fidelity in device_info and measure only that pair
- *                        (always in physical mode)
+ *                        (physical mode only: combined with
+ *                        BELL_QUBIT_MODE=logical it fails the run in setup)
  *   BELL_QUBIT_MODE   — "physical" (default) or "logical"
  *                        physical: gates target physical qubits directly (transpiler disabled)
  *                        logical:  transpiler maps logical → physical qubits
@@ -53,6 +54,7 @@ import { runSamplingJob, fetchTranspileResult, type SubmitParams } from '../help
 import { resolveDeviceInfo } from '../helpers/device-info';
 import {
   AUTO_PAIR,
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
   combineBasisMappings,
@@ -98,6 +100,9 @@ const USE_PHYSICAL = QUBIT_MODE === 'physical' && DEVICE_ID !== 'qulacs';
 const MANUAL = !AUTO && QUBIT_PAIRS_RAW.trim() !== '';
 const MANUAL_PARSE = MANUAL ? parseManualPairs(QUBIT_PAIRS_RAW) : { pairs: [] as QubitPair[] };
 const PAIR_SELECTION = AUTO ? 'auto' : `manual (${QUBIT_PAIRS_RAW.trim()})`;
+// `auto` is physical-only: combined with BELL_QUBIT_MODE=logical it fails the
+// run in setup, before the device is read or any job is sent.
+const AUTO_MODE_ERROR = autoPairModeError(QUBIT_PAIRS_RAW, process.env.BELL_QUBIT_MODE);
 // Logical mode on a real device transpiles with an explicit optimization
 // level (see DEFAULT_LOGICAL_OPTIMIZATION_LEVEL); an invalid value fails the
 // run. qulacs keeps the empty transpiler_info in either mode.
@@ -239,6 +244,7 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     if (pairError) console.error(`[bell] qubit pair check failed: ${pairError}`);
     const ctx = await request.newContext();
     try {
+      if (AUTO_MODE_ERROR) throw new Error(AUTO_MODE_ERROR);
       if (LOGICAL_TRANSPILE && OPT_LEVEL.error) throw new Error(OPT_LEVEL.error);
       await inspectDevice(ctx);
     } catch (e) {
@@ -323,9 +329,6 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     }
 
     if (AUTO) {
-      if (process.env.BELL_QUBIT_MODE === 'logical') {
-        console.warn('[bell] BELL_QUBIT_PAIRS=auto always runs in physical mode');
-      }
       selected = bestCoupling(deviceInfo);
       if (!selected) {
         skipReason =

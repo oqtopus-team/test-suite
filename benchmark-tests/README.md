@@ -72,7 +72,7 @@ the Job Summary show which one was used as `Pair selection: auto` or
 
 | Pair selection | `BELL_QUBIT_PAIRS` | Behavior |
 | --- | --- | --- |
-| auto | `auto` | Picks the single coupling in `device_info.couplings` with the highest calibrated 2Q fidelity and measures it in physical mode (`BELL_QUBIT_MODE` is ignored). |
+| auto | `auto` | Picks the single coupling in `device_info.couplings` with the highest calibrated 2Q fidelity and measures it in physical mode. Physical mode only: `BELL_QUBIT_MODE=logical` with `auto` is an error that fails the run in setup, before any job is sent — to measure in logical mode, list the pairs manually. |
 | manual | `control-target` pairs, comma-separated (e.g. `0-1` or `0-1,2-3`) | Measures the listed pairs in `BELL_QUBIT_MODE` (`physical` by default, or `logical`). |
 
 Manual pairs are checked before any job is submitted, and a failed check fails
@@ -158,7 +158,7 @@ To pin the placement of all three bases, use manual pairs in physical mode
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `BELL_QUBIT_PAIRS` | `auto`, or manual `control-target` pairs | (unset: the spec is skipped) |
-| `BELL_QUBIT_MODE` | `physical` or `logical` (manual only) | `physical` |
+| `BELL_QUBIT_MODE` | `physical` or `logical` (manual pairs only; `logical` with `auto` fails the run) | `physical` |
 | `BELL_SHOTS` | Shots per basis (each pair runs 3 jobs) | `1000` |
 | `BELL_OPTIMIZATION_LEVEL` | Qiskit `optimization_level` (0–3) for logical mode on a real device (ignored on `qulacs`). `0`/`1` keep the trivial layout when it fits, so the physical pair equals the logical pair; an invalid value fails the run | `2` |
 | `BELL_ENFORCE_THRESHOLD` | `false`: a pair below `bell_fidelity.min_fidelity` is still marked FAIL in the results, but the test does not fail (and is not retried). Workflow input `bell_enforce_threshold` | `true` |
