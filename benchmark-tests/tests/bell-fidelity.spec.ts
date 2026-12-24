@@ -16,15 +16,34 @@
  *   BELL_QUBIT_PAIRS  — comma-separated qubit pairs (e.g. "0-1,2-3"), or "auto"
  *                        to pick the single coupling with the highest calibrated
  *                        fidelity in device_info and measure only that pair
- *                        (always in physical mode)
+ *                        (physical mode only: combined with
+ *                        BELL_QUBIT_MODE=logical it fails the run in setup)
  *   BELL_QUBIT_MODE   — "physical" (default) or "logical"
  *                        physical: gates target physical qubits directly (transpiler disabled)
  *                        logical:  transpiler maps logical → physical qubits
  *   BELL_SHOTS        — shots per basis (default: 1000)
+ *   BELL_OPTIMIZATION_LEVEL — Qiskit optimization_level for logical mode on
+ *                        a real device (0–3, default: 2; ignored on qulacs).
+ *                        Logical jobs send it explicitly, with a fixed
+ *                        seed_transpiler: an empty transpiler_info takes the
+ *                        engine default (level 1), which keeps the trivial
+ *                        layout so the physical pair always equals the
+ *                        logical pair.
  *   BELL_ENFORCE_THRESHOLD — "false" records whether each pair passes
  *                        `bell_fidelity.min_fidelity` but does not fail the test
  *                        (so low fidelity is not retried). Anything else,
  *                        including unset, fails a pair below the threshold.
+ *   BELL_MITIGATION   — readout error mitigation: "both" (default), "none" or
+ *                        "pseudo_inverse". "both" submits every basis with
+ *                        `ro_error_mitigation: pseudo_inverse` and reads the
+ *                        unmitigated counts the engine keeps in the result
+ *                        (`mitigation.details.ro_error_mitigation.raw_counts`),
+ *                        so one job per basis gives both results. The pair's
+ *                        `fidelity` / `expectations` / `pass` are always raw;
+ *                        `raw.pass` / `mitigated.pass` judge each variant. The
+ *                        test fails on raw (`both`, `none`) or mitigated
+ *                        (`pseudo_inverse`), and always when a variant the mode
+ *                        needs cannot be computed. Any other value fails the run.
  *   DEVICE_ID         — target device (default: "qulacs")
  *
  * Pair selection:
@@ -46,24 +65,37 @@ import { runSamplingJob, fetchTranspileResult, type SubmitParams } from '../help
 import { resolveDeviceInfo } from '../helpers/device-info';
 import {
   AUTO_PAIR,
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
   combineBasisMappings,
-  bellStateFidelity,
   bestCoupling,
   invalidCounts,
+  bellTranspilerInfo,
+  parseOptimizationLevel,
+  usesLogicalTranspiler,
+  usesPhysicalQubits,
   checkPairsAgainstCouplings,
+  evaluatePair,
+  mitigationInfo,
+  mitigationRawCounts,
+  parseBellMitigation,
+  partialVariants,
+  verdictVariant,
+  BELL_MITIGATIONS,
   directedCouplings,
   extractTopology,
   formatPairs,
   parityExpectation,
   parseManualPairs,
   type BellBasis,
+  type VariantCounts,
   type BestCoupling,
   type Topology,
   type QubitPair,
 } from '../helpers/bell-fidelity';
 import {
+  buildPairResult,
   recordBellResult,
   recordBellRun,
   type BellBasisResult,
@@ -76,6 +108,13 @@ const API_TOKEN = process.env.Q_API_TOKEN ?? process.env.E2E_API_TOKEN ?? '';
 const DEVICE_ID = process.env.DEVICE_ID ?? 'qulacs';
 const SHOTS = Number(process.env.BELL_SHOTS) || 1_000;
 const ENFORCE_THRESHOLD = (process.env.BELL_ENFORCE_THRESHOLD ?? '').trim().toLowerCase() !== 'false';
+const MITIGATION_RAW = process.env.BELL_MITIGATION;
+// An unknown value fails the run in beforeAll; `both` keeps the rest typed.
+const MITIGATION = parseBellMitigation(MITIGATION_RAW) ?? 'both';
+const MITIGATION_ERROR = parseBellMitigation(MITIGATION_RAW)
+  ? ''
+  : `BELL_MITIGATION must be one of ${BELL_MITIGATIONS.join(', ')}, got "${MITIGATION_RAW}"`;
+const VERDICT = verdictVariant(MITIGATION);
 const QUBIT_PAIRS_RAW = process.env.BELL_QUBIT_PAIRS ?? '';
 const AUTO = QUBIT_PAIRS_RAW.trim().toLowerCase() === AUTO_PAIR;
 // The auto-selected coupling is a physical pair, so it must not be remapped
@@ -83,11 +122,20 @@ const AUTO = QUBIT_PAIRS_RAW.trim().toLowerCase() === AUTO_PAIR;
 const QUBIT_MODE = (AUTO ? 'physical' : process.env.BELL_QUBIT_MODE ?? 'physical') as
   | 'physical'
   | 'logical';
-const USE_PHYSICAL = QUBIT_MODE === 'physical' && DEVICE_ID !== 'qulacs';
+const USE_PHYSICAL = usesPhysicalQubits(QUBIT_MODE, DEVICE_ID);
 // Manual mode: pairs are listed explicitly rather than auto-selected.
 const MANUAL = !AUTO && QUBIT_PAIRS_RAW.trim() !== '';
 const MANUAL_PARSE = MANUAL ? parseManualPairs(QUBIT_PAIRS_RAW) : { pairs: [] as QubitPair[] };
 const PAIR_SELECTION = AUTO ? 'auto' : `manual (${QUBIT_PAIRS_RAW.trim()})`;
+// `auto` is physical-only: combined with BELL_QUBIT_MODE=logical it fails the
+// run in setup, before the device is read or any job is sent.
+const AUTO_MODE_ERROR = autoPairModeError(QUBIT_PAIRS_RAW, process.env.BELL_QUBIT_MODE);
+// Logical mode on a real device transpiles with an explicit optimization
+// level (see DEFAULT_LOGICAL_OPTIMIZATION_LEVEL); an invalid value fails the
+// run. qulacs keeps the empty transpiler_info in either mode.
+const LOGICAL_TRANSPILE = usesLogicalTranspiler(QUBIT_MODE, DEVICE_ID);
+const OPT_LEVEL = parseOptimizationLevel(process.env.BELL_OPTIMIZATION_LEVEL);
+const LOGICAL_OPT_LEVEL = LOGICAL_TRANSPILE ? OPT_LEVEL.level ?? null : null;
 
 // Shared state: set by beforeAll, checked by each test. A failed test
 // restarts the worker and beforeAll runs again, so these are recomputed.
@@ -178,7 +226,11 @@ function measuredPhysicalQubits(qasm: string): (number | undefined)[] {
 
 /** Build submission params for a Bell fidelity measurement. */
 function submitParams(pair: QubitPair, basis: BellBasis): SubmitParams {
-  const transpiler_info = USE_PHYSICAL ? { transpiler_lib: null } : {};
+  // Physical mode skips the transpiler. Logical mode on a real device names
+  // the transpiler, its level and a fixed seed: `{}` would take the engine
+  // default (level 1), whose trivial layout maps each logical qubit to the
+  // same-numbered physical qubit. qulacs keeps `{}`.
+  const transpiler_info = bellTranspilerInfo(QUBIT_MODE, DEVICE_ID, LOGICAL_OPT_LEVEL);
 
   return {
     name: `bell-fidelity-${pair[0]}-${pair[1]}-${basis.toLowerCase()}`,
@@ -187,7 +239,7 @@ function submitParams(pair: QubitPair, basis: BellBasis): SubmitParams {
     job_type: 'sampling',
     shots: SHOTS,
     transpiler_info,
-    mitigation_info: {},
+    mitigation_info: mitigationInfo(MITIGATION),
     simulator_info: {},
   };
 }
@@ -213,9 +265,16 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
   // run the requested measurement.
   test.beforeAll(async () => {
     console.log(`[bell] Pair selection: ${PAIR_SELECTION}`);
+    if (LOGICAL_OPT_LEVEL != null) {
+      console.log(`[bell] logical mode: transpiler qiskit, optimization_level=${LOGICAL_OPT_LEVEL}`);
+    }
+    console.log(`[bell] Readout error mitigation: ${MITIGATION} (verdict on ${VERDICT})`);
     if (pairError) console.error(`[bell] qubit pair check failed: ${pairError}`);
     const ctx = await request.newContext();
     try {
+      if (AUTO_MODE_ERROR) throw new Error(AUTO_MODE_ERROR);
+      if (LOGICAL_TRANSPILE && OPT_LEVEL.error) throw new Error(OPT_LEVEL.error);
+      if (MITIGATION_ERROR) throw new Error(MITIGATION_ERROR);
       await inspectDevice(ctx);
     } catch (e) {
       setupError = e instanceof Error ? e.message : String(e);
@@ -229,6 +288,9 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         pair_selection: PAIR_SELECTION,
         pairs: (selected ? [selected.pair] : pairs).map(([c, t]) => `${c}-${t}`),
         shots: SHOTS,
+        optimization_level: LOGICAL_OPT_LEVEL,
+        mitigation: MITIGATION,
+        verdict: VERDICT,
         selected,
         setup_error: setupError || null,
         pair_error: pairError || null,
@@ -298,9 +360,6 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     }
 
     if (AUTO) {
-      if (process.env.BELL_QUBIT_MODE === 'logical') {
-        console.warn('[bell] BELL_QUBIT_PAIRS=auto always runs in physical mode');
-      }
       selected = bestCoupling(deviceInfo);
       if (!selected) {
         skipReason =
@@ -394,6 +453,9 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
     // reflects the last attempt. A placeholder goes first: if the attempt is
     // cut off (test timeout, worker stop) it stays as the pair's result
     // instead of an earlier attempt's measurement — or no row at all.
+    // Counts per basis of each variant. With mitigation, the job's counts
+    // are mitigated and the raw counts come from its mitigation details.
+    const variantCounts: VariantCounts = { raw: {}, mitigated: {} };
     let recorded = false;
     const record = (result: BellResult) => {
       recordBellResult(result);
@@ -407,6 +469,10 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       expectations: null,
       threshold,
       pass: false,
+      mitigation: MITIGATION,
+      verdict: VERDICT,
+      // Whatever the attempt obtained before it stopped; null otherwise.
+      ...partialVariants(variantCounts, threshold),
       bases,
       error,
       retry,
@@ -422,17 +488,23 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         const program = bellCircuit(pair, USE_PHYSICAL, basis);
         console.log(`[bell] submitting ${basis} job for ${QUBIT_MODE} qubits ${label}...`);
         console.log(`[bell] circuit (${basis}):\n${program}`);
-        const { result, job } = await runSamplingJob(ctx, [program], submitParams(pair, basis));
+        const { result, job, full } = await runSamplingJob(ctx, [program], submitParams(pair, basis));
 
-        // A malformed result (bad labels, negative or non-integer counts)
-        // fails the pair; it is recorded with its reason rather than scored.
-        const invalid = invalidCounts(result.counts);
-        if (invalid) errors.push(`${basis}: invalid sampling counts: ${invalid}`);
-        const expectation = invalid ? null : parityExpectation(result.counts);
-        bases[basis] = { counts: result.counts, expectation, job_id: job.job_id };
+        const raw = MITIGATION === 'none' ? result.counts : mitigationRawCounts(full);
+        const mitigated = MITIGATION === 'none' ? undefined : result.counts;
+        if (raw !== undefined) variantCounts.raw[basis] = raw;
+        if (mitigated !== undefined) variantCounts.mitigated[basis] = mitigated;
+
+        // `bases` keeps the raw counts as before. Missing or malformed counts
+        // are judged per variant after all bases ran (see evaluatePair).
+        const rawOk = raw !== undefined && !invalidCounts(raw);
+        const expectation = rawOk ? parityExpectation(raw as Record<string, number>) : null;
+        bases[basis] = { counts: raw ?? null, expectation, job_id: job.job_id };
+        const show = (c: unknown) => (c === undefined ? 'n/a' : JSON.stringify(c));
         console.log(
-          `[bell] ${basis}: job=${job.job_id} counts=${JSON.stringify(result.counts)} ` +
-            `<${basis}>=${expectation == null ? 'invalid' : expectation.toFixed(4)}`,
+          `[bell] ${basis}: job=${job.job_id} raw=${show(raw)}` +
+            (MITIGATION === 'none' ? '' : ` mitigated=${show(mitigated)}`) +
+            ` <${basis}>(raw)=${expectation == null ? 'n/a' : expectation.toFixed(4)}`,
         );
         if (QUBIT_MODE === 'logical') mappings[basis] = await mappingOf(ctx, job, pair, basis);
       }
@@ -441,16 +513,23 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
       // requested pair itself when the circuit ran untranspiled; otherwise it
       // is reported as unknown rather than guessed. In logical mode the three
       // bases must land on the same physical pair: if their known mappings
-      // disagree, F would mix different hardware, so the pair fails.
+      // disagree, F would mix different hardware, so the pair fails. On a
+      // real device all three mappings are required: a missing one fails the
+      // pair too, since the shared pair cannot be confirmed.
       let qubit_mapping: QubitMapping[] | undefined;
+      let mismatch = false;
       if (QUBIT_MODE === 'logical') {
-        const combined = combineBasisMappings(mappings);
+        const combined = combineBasisMappings(mappings, { requireAll: LOGICAL_TRANSPILE });
         for (const basis of BELL_BASES) {
           if (bases[basis]) bases[basis]!.physical_pair = combined.perBasis[basis];
         }
-        if (combined.mismatch) {
-          errors.push(combined.mismatch);
-          console.error(`[bell] ${combined.mismatch}`);
+        const mappingError = combined.mismatch ?? combined.incomplete;
+        if (mappingError) {
+          // The bases are not known to share one physical pair, so the raw
+          // F describes no single pair: the pair fields are left empty.
+          mismatch = true;
+          errors.push(mappingError);
+          console.error(`[bell] ${mappingError}`);
         } else if (combined.mapping) {
           qubit_mapping = combined.mapping;
         } else {
@@ -469,45 +548,48 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
           ? label
           : null;
 
-      if (errors.length > 0) {
-        const error = errors.join('; ');
-        record({
-          pair: label,
-          physical_pair,
-          shots: SHOTS,
-          fidelity: null,
-          expectations: null,
-          threshold,
-          pass: false,
-          bases,
-          qubit_mapping,
-          error,
-          retry: test.info().retry,
-        });
-        throw new Error(`Bell result for ${QUBIT_MODE} qubits ${label}: ${error}`);
+      // Both variants are scored; the top-level fields are always raw. A
+      // variant the mode needs that cannot be computed fails the pair even
+      // when the threshold is not enforced.
+      const ev = evaluatePair(MITIGATION, variantCounts, threshold);
+      errors.unshift(...ev.errors);
+      for (const name of ['raw', 'mitigated'] as const) {
+        const v = ev[name];
+        if (v?.fidelity != null) {
+          console.log(
+            `[bell] pair=${label} ${name}: <ZZ>=${v.expectations!.zz.toFixed(4)} ` +
+              `<XX>=${v.expectations!.xx.toFixed(4)} <YY>=${v.expectations!.yy.toFixed(4)} ` +
+              `fidelity=${v.fidelity.toFixed(4)} pass=${v.pass}`,
+          );
+        } else if (v) {
+          console.warn(`[bell] pair=${label} ${name}: not scored (${v.error})`);
+        }
       }
-
-      const expectations = {
-        zz: bases.ZZ!.expectation!,
-        xx: bases.XX!.expectation!,
-        yy: bases.YY!.expectation!,
-      };
-      const fidelity = bellStateFidelity(expectations);
-      const pass = fidelity >= threshold;
-
-      // Persist per pair (a retry replaces it); global teardown aggregates.
-      record({
+      // Pair fields stay raw whenever raw was computed, also when the pair
+      // fails for another reason (see buildPairResult).
+      const result = buildPairResult({
         pair: label,
         physical_pair,
         shots: SHOTS,
-        fidelity,
-        expectations,
         threshold,
-        pass,
+        mitigation: MITIGATION,
+        ev,
+        errors,
+        mismatch,
         bases,
         qubit_mapping,
         retry: test.info().retry,
       });
+      // Persist per pair (a retry replaces it); global teardown aggregates.
+      record(result);
+      if (result.error) {
+        throw new Error(`Bell result for ${QUBIT_MODE} qubits ${label}: ${result.error}`);
+      }
+
+      // The verdict variant is required by the mode, so it was scored.
+      const verdictFidelity = ev[ev.verdict]!.fidelity!;
+      const verdictPass = ev[ev.verdict]!.pass!;
+      const fmt = (v: number | null | undefined) => (v == null ? 'n/a' : v.toFixed(4));
 
       // Report.
       const mappingInfo = qubit_mapping
@@ -518,11 +600,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
         `mode=${QUBIT_MODE}`,
         `pair=${label}`,
         `shots=${SHOTS}/basis`,
-        `<ZZ>=${expectations.zz.toFixed(4)}`,
-        `<XX>=${expectations.xx.toFixed(4)}`,
-        `<YY>=${expectations.yy.toFixed(4)}`,
-        `fidelity=${fidelity.toFixed(4)}`,
+        `<ZZ>=${fmt(ev.expectations?.zz)}`,
+        `<XX>=${fmt(ev.expectations?.xx)}`,
+        `<YY>=${fmt(ev.expectations?.yy)}`,
+        `fidelity=${fmt(ev.fidelity)}`,
+        ...(ev.mitigated ? [`fidelity_mitigated=${fmt(ev.mitigated.fidelity)}`] : []),
         `threshold=${threshold}`,
+        `mitigation=${MITIGATION}`,
+        `verdict=${ev.verdict}`,
       ].join(' ') + mappingInfo;
       console.log(`[bell] ${line}`);
       await test.info().attach('bell-fidelity', {
@@ -532,14 +617,14 @@ test.describe('Bell pair fidelity (Layer 2)', () => {
 
       if (ENFORCE_THRESHOLD) {
         expect(
-          fidelity,
-          `Bell fidelity ${fidelity.toFixed(4)} for ${QUBIT_MODE} qubits ${label} is below threshold ${threshold}`,
+          verdictFidelity,
+          `Bell fidelity (${ev.verdict}) ${verdictFidelity.toFixed(4)} for ${QUBIT_MODE} qubits ${label} is below threshold ${threshold}`,
         ).toBeGreaterThanOrEqual(threshold);
-      } else if (!pass) {
+      } else if (!verdictPass) {
         // Report-only: the result keeps `pass: false`, the test does not fail.
         test.info().annotations.push({
           type: 'warning',
-          description: `Bell fidelity ${fidelity.toFixed(4)} is below threshold ${threshold} (BELL_ENFORCE_THRESHOLD=false: not failing)`,
+          description: `Bell fidelity (${ev.verdict}) ${verdictFidelity.toFixed(4)} is below threshold ${threshold} (BELL_ENFORCE_THRESHOLD=false: not failing)`,
         });
         console.log(`[bell] pair=${label} below threshold ${threshold}; not failing (BELL_ENFORCE_THRESHOLD=false)`);
       }

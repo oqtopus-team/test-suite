@@ -72,7 +72,7 @@ the Job Summary show which one was used as `Pair selection: auto` or
 
 | Pair selection | `BELL_QUBIT_PAIRS` | Behavior |
 | --- | --- | --- |
-| auto | `auto` | Picks the single coupling in `device_info.couplings` with the highest calibrated 2Q fidelity and measures it in physical mode (`BELL_QUBIT_MODE` is ignored). |
+| auto | `auto` | Picks the single coupling in `device_info.couplings` with the highest calibrated 2Q fidelity and measures it in physical mode. Physical mode only: `BELL_QUBIT_MODE=logical` with `auto` is an error that fails the run in setup, before any job is sent — to measure in logical mode, list the pairs manually. |
 | manual | `control-target` pairs, comma-separated (e.g. `0-1` or `0-1,2-3`) | Measures the listed pairs in `BELL_QUBIT_MODE` (`physical` by default, or `logical`). |
 
 Manual pairs are checked before any job is submitted, and a failed check fails
@@ -119,7 +119,23 @@ is read from its `device_info.json` entry.
 Every basis's sampling result is validated before it is scored: every outcome
 label must be a 2-bit binary string and every count a non-negative integer
 (with a positive total). A malformed result in any basis fails the pair and
-its reason is shown in the summary. In logical mode the Physical Qubit Pair comes from the transpile
+its reason is shown in the summary.
+
+The summary labels the pair columns by how the circuits addressed the qubits:
+
+- Physical mode on a real device: the circuits use the physical qubits
+  directly (`$n`, no transpiler), so the requested pair is measured as is and
+  the summary shows a single **Physical Pair** column.
+- Logical mode on a real device: **Logical Pair (requested)** and
+  **Physical Pair (measured)**, the pair the transpiler placed it on.
+- `qulacs` (in either mode): the circuits use a virtual register, so the
+  summary shows **Logical Pair (requested)** and **Physical Pair (measured)**
+  with `n/a (simulator)`, since a simulator has no physical placement.
+
+Only the labels differ: `bell-fidelity.json` (including `qubit_mode`, `pair`
+and `physical_pair`) is unchanged.
+
+In logical mode the Physical Pair (measured) comes from the transpile
 mapping of each basis job, and the transpiler places each of the three jobs on
 its own:
 
@@ -128,9 +144,29 @@ its own:
   expectations were measured on different hardware, so F describes no single
   pair. The pair **fails**, F is not computed (`—`), and the summary lists the
   physical pair of each basis with the reason.
-- Some bases return no usable mapping and the known ones agree: the pair is
+- Some bases return no usable mapping: on a real device the pair **fails**
+  the same way (F is not computed, the reason names the bases without a
+  mapping), since it cannot be confirmed that the three bases measured one
+  pair. On the `qulacs` simulator, when the known mappings agree, the pair is
   shown as `unknown` (and left off the qubit map) with a warning, instead of
   reusing the logical indices.
+
+Logical-mode jobs on a real device are submitted with an explicit transpiler,
+`{"transpiler_lib": "qiskit", "transpiler_options": {"optimization_level": N, "seed_transpiler": 1234}}`,
+where N is `BELL_OPTIMIZATION_LEVEL` (default `2`). An empty `transpiler_info`
+would take the engine default, `optimization_level: 1`, and at level 1 Qiskit
+keeps the trivial layout (logical qubit n on physical qubit n) whenever it
+already fits the coupling map — so an adjacent pair such as `0-1` always ran on
+physical `0-1`, however poor that coupling was. At levels 2 and 3, VF2Layout
+scores the candidate placements it finds by their estimated error (from the
+calibration data) and picks one. Under some conditions it falls back to other
+layout passes, and when the trivial layout scores best the physical pair is
+still the same as the logical pair: the pair is no longer *always* the same,
+but it is not guaranteed to differ. The fixed `seed_transpiler` keeps the
+three basis jobs, which are transpiled separately, from landing on different
+placements by chance. The level is shown in the Job Summary. The `qulacs`
+simulator keeps the empty `transpiler_info` and ignores
+`BELL_OPTIMIZATION_LEVEL`.
 
 To pin the placement of all three bases, use manual pairs in physical mode
 (`BELL_QUBIT_MODE=physical`), where the requested pair runs untranspiled.
@@ -138,9 +174,11 @@ To pin the placement of all three bases, use manual pairs in physical mode
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `BELL_QUBIT_PAIRS` | `auto`, or manual `control-target` pairs | (unset: the spec is skipped) |
-| `BELL_QUBIT_MODE` | `physical` or `logical` (manual only) | `physical` |
+| `BELL_QUBIT_MODE` | `physical` or `logical` (manual pairs only; `logical` with `auto` fails the run) | `physical` |
 | `BELL_SHOTS` | Shots per basis (each pair runs 3 jobs) | `1000` |
+| `BELL_OPTIMIZATION_LEVEL` | Qiskit `optimization_level` (0–3) for logical mode on a real device (ignored on `qulacs`). `0`/`1` keep the trivial layout when it fits, so the physical pair equals the logical pair; an invalid value fails the run | `2` |
 | `BELL_ENFORCE_THRESHOLD` | `false`: a pair below `bell_fidelity.min_fidelity` is still marked FAIL in the results, but the test does not fail (and is not retried). Workflow input `bell_enforce_threshold` | `true` |
+| `BELL_MITIGATION` | Readout error mitigation: `both`, `none` or `pseudo_inverse` (see [Readout error mitigation](#readout-error-mitigation)). The pair's `fidelity` / `expectations` / `pass` are always raw. Any other value fails the run. Workflow input `bell_mitigation` | `both` |
 
 ### How fidelity is measured
 
@@ -224,6 +262,107 @@ rz(pi/2) $1;
 c[0] = measure $2;
 c[1] = measure $1;
 ```
+
+### Readout error mitigation
+
+By default (`BELL_MITIGATION=both`) every pair is reported both **without and
+with** readout error mitigation, still with one sampling job per basis (3 jobs
+per pair). Each job is submitted with
+`mitigation_info: {"ro_error_mitigation": "pseudo_inverse"}`. oqtopus-engine
+returns the mitigated counts as the sampling result and keeps the measured
+counts under `mitigation.details.ro_error_mitigation.raw_counts` of the result
+JSON (see oqtopus-engine
+`docs/features/error_mitigation/readout_mitigation/sampling.md`), so both
+variants come from the same shots.
+
+| `BELL_MITIGATION` | `mitigation_info` | Variants reported | Required variants | Test fails on |
+| --- | --- | --- | --- | --- |
+| `both` (default) | `pseudo_inverse` | raw and mitigated | raw and mitigated | `raw.pass` |
+| `none` | `{}` | raw | raw | `raw.pass` |
+| `pseudo_inverse` | `pseudo_inverse` | mitigated (and raw when the engine returns it) | mitigated | `mitigated.pass` |
+
+The pair's existing `fidelity` / `expectations` / `pass` (and
+`bases[].counts` / `expectation`) are **always the raw result**, in every mode,
+so existing consumers keep reading raw values. Each variant carries its own
+threshold result, `raw.pass` and `mitigated.pass`. The `verdict` field names
+the variant whose `pass` fails the test when `BELL_ENFORCE_THRESHOLD` is not
+`false`: raw unless only mitigated results are requested. The threshold
+`min_fidelity = 0.5` is a bound on the state the device prepares; mitigation
+corrects the measurement, so the raw result stays the check of the device as a
+whole, and the mitigated result is reported next to it for comparison.
+
+A required variant that cannot be computed (a basis without counts, or
+malformed counts) **fails the pair, whether or not the threshold is
+enforced**, and is not retried away silently: the reason is recorded as the
+pair's `error` and in that variant's `error`. With `both`, this covers a job
+whose result has no `raw_counts` (an engine or Mitigator that does not expose
+mitigation details; use `BELL_MITIGATION=none` on such an engine) and a job
+without mitigated counts. The pair's `fidelity` / `expectations` / `pass` still show the raw result
+when raw was computed. The exception is a logical-mode mapping problem: the
+bases ran on different physical pairs (mismatch), or a basis has no qubit
+mapping on a real device (incomplete). Then no F belongs to a confirmed
+physical pair, so the pair fails and the pair's `fidelity` / `expectations`
+are `null` with `pass: false`, and **both** `raw` and `mitigated` have
+`fidelity`, `expectations` and `pass` set to `null` (their `counts` per basis
+are kept, and `error` says they were not scored). The Job Summary then shows
+`—` for F and ❌ on both rows. Mitigated counts are integers truncated by the
+engine, so their total can be slightly below `BELL_SHOTS`; expectations are
+normalised by the actual total.
+
+`bell-fidelity.json` keeps the fields it had and adds the variants per pair.
+`raw` and `mitigated` are always present; a variant is `null` when no counts
+of it were obtained (`mitigated` with `none`; `raw` with `pseudo_inverse` on an
+engine without mitigation details; either one when a job failed before it
+returned). A variant that was obtained only in part, or whose counts are
+malformed, or that belongs to a pair with a logical-mode mapping problem (see
+above), has `fidelity`, `expectations` and `pass` set to `null` and `error`
+saying why.
+
+```jsonc
+{
+  "mitigation": "both",          // BELL_MITIGATION of the run
+  "verdict": "raw",              // variant whose pass fails the test
+  "results": [
+    {
+      "pair": "0-1",
+      // Always raw (null / false when raw is not available), as before:
+      "fidelity": 0.91, "expectations": { "zz": 0.95, "xx": 0.90, "yy": -0.79 },
+      "threshold": 0.5, "pass": true,
+      "bases": { "ZZ": { "counts": {}, "expectation": 0.95, "job_id": "..." } },
+      "mitigation": "both",
+      "verdict": "raw",
+      "raw":       { "fidelity": 0.91, "expectations": { "zz": 0.95, "xx": 0.90, "yy": -0.79 }, "pass": true, "counts": { "ZZ": {}, "XX": {}, "YY": {} } },
+      "mitigated": { "fidelity": 0.96, "expectations": { "zz": 0.99, "xx": 0.95, "yy": -0.90 }, "pass": true, "counts": { "ZZ": {}, "XX": {}, "YY": {} } }
+    },
+    {
+      "pair": "2-3",
+      // A job failed on XX: both keys are kept, with what was obtained.
+      "fidelity": null, "expectations": null, "threshold": 0.5, "pass": false,
+      "error": "Job ... ended with status: failed",
+      "raw":       { "fidelity": null, "expectations": null, "pass": null, "counts": { "ZZ": {} }, "error": "no counts for XX, YY" },
+      "mitigated": { "fidelity": null, "expectations": null, "pass": null, "counts": { "ZZ": {} }, "error": "no counts for XX, YY" }
+    }
+  ]
+}
+```
+
+With mitigation on, the Job Summary shows one row per variant (`none (raw)` and
+`pseudo_inverse`), each with its own Result; the row that fails the test is
+marked `verdict`, and a pair error is shown on the first row. The counts table
+lists both variants. The pair columns are the same as without mitigation
+(`Physical Pair` in physical mode on a real device; otherwise
+`Logical Pair (requested)` and `Physical Pair (measured)`).
+
+`tests/bell-fidelity-mock.spec.ts` runs `bell-fidelity.spec.ts` end to end
+against a mock User-API (`helpers/mock-user-api.ts`) for `both`, `none` and
+`pseudo_inverse`, and checks the generated `bell-fidelity.json`. The mock
+serves `tests/fixtures/a2-bell-2-4.json`: the mitigated counts A-II returned
+for physical pair `2-4` on 2026-12-15, and raw counts synthesized from them
+with the readout confusion matrices of qubits 2 and 4 (A-II did not return
+raw counts). It also covers an engine without mitigation details. It needs no
+API and runs with the other benchmark tests; the spec runs in a child process
+with `BELL_RESULTS_DIR` set to a temporary directory, so `results/` is not
+touched.
 
 `tests/bell-fidelity-math.spec.ts` checks these with a state-vector simulator
 (ideal |Φ+⟩ → F = 1, |Φ−⟩ → F = 0, native circuits equal to the standard-gate

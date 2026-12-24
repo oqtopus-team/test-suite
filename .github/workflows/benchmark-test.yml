@@ -14,11 +14,11 @@ on:
       bell_qubit_pairs:
         type: string
         required: false
-        description: "Bell fidelity pair selection: 'auto' measures the coupling with the highest calibrated 2Q fidelity (physical mode); otherwise manual control-target pairs, comma-separated (e.g. '0-1,2-3'), checked against the device's directed couplings in physical mode. Used only when test_files includes tests/bell-fidelity.spec.ts"
+        description: "Bell fidelity pair selection: 'auto' measures the coupling with the highest calibrated 2Q fidelity in physical mode only (combined with bell_qubit_mode 'logical' it is an error that fails the run before any job is sent); otherwise manual control-target pairs, comma-separated (e.g. '0-1,2-3'), checked against the device's directed couplings in physical mode. Used only when test_files includes tests/bell-fidelity.spec.ts"
       bell_qubit_mode:
         type: string
         required: false
-        description: "Bell fidelity mode for manual pairs: 'physical' (default) disables the transpiler and emits native rz/sx/cx gates; 'logical' uses the default transpiler. Ignored for 'auto'. Used only when test_files includes tests/bell-fidelity.spec.ts"
+        description: "Bell fidelity mode for manual pairs: 'physical' (default) disables the transpiler and emits native rz/sx/cx gates; 'logical' transpiles with Qiskit on a real device, sending an explicit optimization_level (BELL_OPTIMIZATION_LEVEL, default 2) and a fixed seed_transpiler; qulacs keeps the engine default (empty transpiler_info) as before. 'auto' pairs are physical-only: 'logical' with 'auto' is an error that fails the run (list the pairs manually to measure in logical mode). Used only when test_files includes tests/bell-fidelity.spec.ts"
       bell_shots:
         type: string
         required: false
@@ -27,6 +27,10 @@ on:
         type: string
         required: false
         description: "Set to 'false' to report Bell pairs below bell_fidelity.min_fidelity as FAIL in the results without failing the test (no retries for low fidelity). Defaults to 'true'. Used only when test_files includes tests/bell-fidelity.spec.ts"
+      bell_mitigation:
+        type: string
+        required: false
+        description: "Bell fidelity readout error mitigation: 'both' (default) submits each basis with ro_error_mitigation=pseudo_inverse and reports the raw (unmitigated) and mitigated results of every pair from the same jobs, failing on raw; 'none' measures raw only; 'pseudo_inverse' fails on the mitigated result. The pair's fidelity/expectations/pass in bell-fidelity.json are always raw. Used only when test_files includes tests/bell-fidelity.spec.ts"
       test_files:
         type: string
         required: false
@@ -61,6 +65,7 @@ jobs:
       BELL_QUBIT_MODE: ${{ inputs.bell_qubit_mode || vars.BELL_QUBIT_MODE || 'physical' }}
       BELL_SHOTS: ${{ inputs.bell_shots || vars.BELL_SHOTS || '1000' }}
       BELL_ENFORCE_THRESHOLD: ${{ inputs.bell_enforce_threshold || vars.BELL_ENFORCE_THRESHOLD || 'true' }}
+      BELL_MITIGATION: ${{ inputs.bell_mitigation || vars.BELL_MITIGATION || 'both' }}
       RUN_BELL_FIDELITY: ${{ contains(inputs.test_files, 'bell-fidelity.spec.ts') }}
     steps:
       - name: Checkout

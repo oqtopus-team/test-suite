@@ -134,6 +134,57 @@ export function parityExpectation(counts: Record<string, number>): number {
   return (2 * even - total) / total;
 }
 
+// ── Readout error mitigation ───────────────────────────────────────
+
+/**
+ * Which results to collect per pair (`BELL_MITIGATION`):
+ *   both           — submit with `ro_error_mitigation: pseudo_inverse` and read
+ *                    the unmitigated counts the engine keeps under
+ *                    `mitigation.details.ro_error_mitigation.raw_counts`, so one
+ *                    job per basis gives both variants. The verdict uses raw.
+ *   none           — no mitigation (raw only).
+ *   pseudo_inverse — mitigated; raw is added when the engine returns it. The
+ *                    verdict uses mitigated.
+ */
+export type BellMitigation = 'both' | 'none' | 'pseudo_inverse';
+export const BELL_MITIGATIONS: readonly BellMitigation[] = ['both', 'none', 'pseudo_inverse'];
+
+/** Result variant of a pair: unmitigated or readout-error mitigated counts. */
+export type BellVariantName = 'raw' | 'mitigated';
+
+/**
+ * Parse `BELL_MITIGATION` (case-insensitive; unset or empty → `both`).
+ * Returns `null` for an unknown value.
+ */
+export function parseBellMitigation(value: string | undefined): BellMitigation | null {
+  const v = (value ?? '').trim().toLowerCase();
+  if (v === '') return 'both';
+  return (BELL_MITIGATIONS as readonly string[]).includes(v) ? (v as BellMitigation) : null;
+}
+
+/** `mitigation_info` to submit for a mode. */
+export function mitigationInfo(mode: BellMitigation): Record<string, unknown> {
+  return mode === 'none' ? {} : { ro_error_mitigation: 'pseudo_inverse' };
+}
+
+/** Variant whose `pass` decides whether the test fails (top-level fields are always raw). */
+export function verdictVariant(mode: BellMitigation): BellVariantName {
+  return mode === 'pseudo_inverse' ? 'mitigated' : 'raw';
+}
+
+/**
+ * Unmitigated counts kept by oqtopus-engine for a readout-mitigated sampling
+ * job (`mitigation.details.ro_error_mitigation.raw_counts` of the result
+ * JSON), or `undefined` when the result has none (no mitigation, or an engine
+ * or Mitigator that does not expose the details).
+ */
+export function mitigationRawCounts(result: unknown): unknown {
+  const rec = (v: unknown): Record<string, unknown> | undefined =>
+    v != null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  const rem = rec(rec(rec(rec(result)?.mitigation)?.details)?.ro_error_mitigation);
+  return rem?.raw_counts ?? undefined;
+}
+
 /** Parity expectations of the three measured bases. */
 export interface BellExpectations {
   zz: number;
@@ -144,6 +195,123 @@ export interface BellExpectations {
 /** Fidelity with |Φ+⟩: F = (1 + ⟨XX⟩ − ⟨YY⟩ + ⟨ZZ⟩) / 4. */
 export function bellStateFidelity({ zz, xx, yy }: BellExpectations): number {
   return (1 + xx - yy + zz) / 4;
+}
+
+/**
+ * Expectations, fidelity and threshold verdict of one result variant (raw or
+ * mitigated) of a pair, from its counts per basis. `error` says why they could
+ * not be computed (a basis without counts, or malformed counts); then
+ * `fidelity`, `expectations` and `pass` are `null`.
+ */
+export interface BellVariant {
+  fidelity: number | null;
+  expectations: BellExpectations | null;
+  /** `fidelity >= threshold`; `null` when not computed. */
+  pass: boolean | null;
+  counts: Partial<Record<BellBasis, unknown>>;
+  error?: string;
+}
+
+/** Counts per basis of each variant, as collected from the jobs. */
+export type VariantCounts = Record<BellVariantName, Partial<Record<BellBasis, unknown>>>;
+
+/** Score one variant from its counts per basis (see `BellVariant`). */
+export function scoreVariant(counts: Partial<Record<BellBasis, unknown>>, threshold: number): BellVariant {
+  const missing = BELL_BASES.filter((b) => counts[b] === undefined);
+  if (missing.length > 0) {
+    return { fidelity: null, expectations: null, pass: null, counts, error: `no counts for ${missing.join(', ')}` };
+  }
+  const invalid = BELL_BASES.map((b) => [b, invalidCounts(counts[b])] as const)
+    .filter(([, why]) => why)
+    .map(([b, why]) => `${b}: invalid sampling counts: ${why}`);
+  if (invalid.length > 0) {
+    return { fidelity: null, expectations: null, pass: null, counts, error: invalid.join('; ') };
+  }
+  const exp = (b: BellBasis) => parityExpectation(counts[b] as Record<string, number>);
+  const expectations = { zz: exp('ZZ'), xx: exp('XX'), yy: exp('YY') };
+  const fidelity = bellStateFidelity(expectations);
+  return { fidelity, expectations, pass: fidelity >= threshold, counts };
+}
+
+/**
+ * Variants a mode must produce; a missing or malformed one fails the pair,
+ * whether or not the threshold is enforced.
+ */
+export function requiredVariants(mode: BellMitigation): BellVariantName[] {
+  if (mode === 'both') return ['raw', 'mitigated'];
+  return mode === 'none' ? ['raw'] : ['mitigated'];
+}
+
+/**
+ * Both variants as far as they were obtained: a variant without any counts is
+ * `null`, otherwise it is scored (and carries an `error` when incomplete).
+ * Used when an attempt stops early (job failure, timeout).
+ */
+export function partialVariants(
+  counts: VariantCounts,
+  threshold: number,
+): Record<BellVariantName, BellVariant | null> {
+  const one = (name: BellVariantName) =>
+    Object.keys(counts[name]).length === 0 ? null : scoreVariant(counts[name], threshold);
+  return { raw: one('raw'), mitigated: one('mitigated') };
+}
+
+/** Evaluation of one pair whose jobs all finished (see `evaluatePair`). */
+export interface PairEvaluation {
+  /** Always the raw result (`null` when raw is not available). */
+  fidelity: number | null;
+  expectations: BellExpectations | null;
+  /** Raw `fidelity >= threshold`; `false` when raw is not available. */
+  pass: boolean;
+  raw: BellVariant | null;
+  mitigated: BellVariant | null;
+  /** Variant whose `pass` decides whether the test fails (when enforced). */
+  verdict: BellVariantName;
+  /** Why a required variant could not be computed; non-empty fails the pair. */
+  errors: string[];
+}
+
+/**
+ * Score both variants of a pair. The top-level `fidelity` / `expectations` /
+ * `pass` are always raw; each variant has its own `pass`. Variants the mode
+ * does not require are `null` when they have no counts (`mitigated` with
+ * `none`, `raw` with `pseudo_inverse` on an engine without mitigation
+ * details). A required variant that cannot be computed is reported in
+ * `errors`, independently of the threshold.
+ */
+export function evaluatePair(
+  mode: BellMitigation,
+  counts: VariantCounts,
+  threshold: number,
+): PairEvaluation {
+  const required = requiredVariants(mode);
+  const variant = (name: BellVariantName): BellVariant | null =>
+    !required.includes(name) && Object.keys(counts[name]).length === 0
+      ? null
+      : scoreVariant(counts[name], threshold);
+  const raw = variant('raw');
+  const mitigated = variant('mitigated');
+  const variants = { raw, mitigated };
+  const errors: string[] = [];
+  for (const name of required) {
+    const error = variants[name]?.error;
+    if (!error) continue;
+    const hint =
+      name === 'raw' && mode !== 'none'
+        ? ' (raw counts come from mitigation.details.ro_error_mitigation.raw_counts; ' +
+          'use BELL_MITIGATION=none if the engine does not expose them)'
+        : '';
+    errors.push(`${name}: ${error}${hint}`);
+  }
+  return {
+    fidelity: raw?.fidelity ?? null,
+    expectations: raw?.expectations ?? null,
+    pass: raw?.pass ?? false,
+    raw,
+    mitigated,
+    verdict: verdictVariant(mode),
+    errors,
+  };
 }
 
 // ── Mapping consistency across bases (logical mode) ─────────────────
@@ -160,18 +328,29 @@ export interface PairMapping {
  * - `mismatch`: at least two bases report different physical pairs, so the
  *   three expectations were measured on different hardware and F describes
  *   no single pair — the caller fails the pair with this reason.
- * - neither: some bases have no usable mapping and the known ones agree; the
- *   physical pair is unknown but not contradictory.
+ * - `incomplete` (only with `requireAll`): some bases have no usable mapping,
+ *   so it cannot be shown that all three measured the same pair — the caller
+ *   fails the pair with this reason.
+ * - none of these: some bases have no usable mapping and the known ones
+ *   agree; the physical pair is unknown but not contradictory.
  * `perBasis` gives each basis's physical pair (`control-target`) or `null`.
  */
 export interface CombinedMapping {
   mapping?: PairMapping[];
   mismatch?: string;
+  incomplete?: string;
   perBasis: Record<BellBasis, string | null>;
 }
 
+/**
+ * Combine the per-basis mappings. With `requireAll` (logical mode on a real
+ * device, where the transpiler picks the placement of each basis job), a
+ * basis without a mapping is an error rather than an unknown pair: F is only
+ * meaningful once all three bases are known to share one physical pair.
+ */
 export function combineBasisMappings(
   mappings: Partial<Record<BellBasis, PairMapping[] | undefined>>,
+  { requireAll = false }: { requireAll?: boolean } = {},
 ): CombinedMapping {
   const perBasis = Object.fromEntries(
     BELL_BASES.map((b) => [b, mappings[b] ? mappings[b]!.map((m) => m.physical).join('-') : null]),
@@ -187,7 +366,116 @@ export function combineBasisMappings(
     };
   }
   if (known.length === BELL_BASES.length) return { perBasis, mapping: mappings.ZZ };
+  if (requireAll) {
+    const missing = BELL_BASES.filter((b) => perBasis[b] === null);
+    return {
+      perBasis,
+      incomplete:
+        `no qubit mapping for ${missing.join(', ')} ` +
+        `(${BELL_BASES.map((b) => `${b}: ${perBasis[b] ?? 'unknown'}`).join(', ')}) — ` +
+        'cannot confirm that the bases measured the same physical pair, so F is not computed',
+    };
+  }
   return { perBasis };
+}
+
+// ── Transpiler settings (logical mode) ─────────────────────────────
+
+/**
+ * Default Qiskit `optimization_level` for logical-mode jobs on a real device.
+ *
+ * A job submitted with an empty `transpiler_info` gets the engine default
+ * (`qiskit`, `optimization_level: 1`). At level 1 Qiskit keeps the trivial
+ * layout (logical qubit n → physical qubit n) whenever it already satisfies
+ * the coupling map, so a Bell pair such as `0-1` always ran on physical `0-1`
+ * no matter how poor that coupling was — logical and physical pairs were
+ * always the same. Levels 2 and 3 run VF2Layout, which scores the candidate
+ * placements it finds by their estimated error (from the calibration data)
+ * and takes the best one. It can fall back to other layout passes under some
+ * conditions, and when the trivial layout scores best the physical pair is
+ * still the same as the logical pair — so the pair is no longer *always* the
+ * same, but it is not guaranteed to differ either.
+ */
+export const DEFAULT_LOGICAL_OPTIMIZATION_LEVEL = 2;
+
+/**
+ * Fixed Qiskit `seed_transpiler` for logical-mode jobs. The three basis jobs
+ * are transpiled separately; the engine passes `transpiler_options` through
+ * tranqu to `qiskit.transpile(**options)`, so a fixed seed keeps the
+ * stochastic layout/routing passes from choosing different placements for
+ * circuits that differ only in their final single-qubit rotations.
+ */
+export const LOGICAL_SEED_TRANSPILER = 1234;
+
+/**
+ * Parse `BELL_OPTIMIZATION_LEVEL`: an integer 0–3, or empty/unset for
+ * `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`. Returns the level, or the reason the
+ * value is rejected.
+ */
+export function parseOptimizationLevel(
+  value: string | undefined,
+): { level: number; error?: undefined } | { level?: undefined; error: string } {
+  const v = (value ?? '').trim();
+  if (v === '') return { level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL };
+  if (!/^[0-3]$/.test(v)) {
+    return { error: `BELL_OPTIMIZATION_LEVEL must be 0, 1, 2 or 3, got ${JSON.stringify(value)}` };
+  }
+  return { level: Number(v) };
+}
+
+/** Device id of the simulator, which has no physical qubit placement. */
+export const SIMULATOR_DEVICE = 'qulacs';
+
+/**
+ * Whether the circuits address physical qubits directly (`$n`, no
+ * transpiler): physical mode on a real device only. On the `qulacs`
+ * simulator physical mode still uses a virtual register (as in logical mode).
+ */
+export function usesPhysicalQubits(qubitMode: string, deviceId: string): boolean {
+  return qubitMode === 'physical' && deviceId !== SIMULATOR_DEVICE;
+}
+
+/**
+ * Whether jobs are transpiled with an explicit Qiskit level: logical mode on
+ * a real device only. The `qulacs` simulator keeps the empty
+ * `transpiler_info` it always had, in either mode.
+ */
+export function usesLogicalTranspiler(qubitMode: string, deviceId: string): boolean {
+  return qubitMode === 'logical' && deviceId !== SIMULATOR_DEVICE;
+}
+
+/**
+ * `transpiler_info` for a logical-mode job on a real device: Qiskit with an
+ * explicit `optimization_level` and a fixed `seed_transpiler`, instead of
+ * `{}` (which silently takes the engine default and, at level 1, the trivial
+ * layout — see `DEFAULT_LOGICAL_OPTIMIZATION_LEVEL`).
+ */
+export function logicalTranspilerInfo(level: number): {
+  transpiler_lib: 'qiskit';
+  transpiler_options: { optimization_level: number; seed_transpiler: number };
+} {
+  return {
+    transpiler_lib: 'qiskit',
+    transpiler_options: { optimization_level: level, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+  };
+}
+
+/**
+ * `transpiler_info` of a Bell job:
+ * - physical mode on a real device: `{ transpiler_lib: null }` (untranspiled);
+ * - logical mode on a real device: `logicalTranspilerInfo(level)`;
+ * - `qulacs` (either mode), or no valid level: `{}` (engine default).
+ */
+export function bellTranspilerInfo(
+  qubitMode: string,
+  deviceId: string,
+  level: number | null,
+): Record<string, unknown> {
+  if (usesPhysicalQubits(qubitMode, deviceId)) return { transpiler_lib: null };
+  if (usesLogicalTranspiler(qubitMode, deviceId) && level != null) {
+    return logicalTranspilerInfo(level);
+  }
+  return {};
 }
 
 // ── Configuration parsing ──────────────────────────────────────────
@@ -222,6 +510,27 @@ export function parseQubitPairs(value: string): QubitPair[] {
 
 /** Value of `BELL_QUBIT_PAIRS` that selects the best-calibrated coupling. */
 export const AUTO_PAIR = 'auto';
+
+/**
+ * Reject `BELL_QUBIT_PAIRS=auto` combined with `BELL_QUBIT_MODE=logical`.
+ * `auto` picks a physical coupling from `device_info` and always measures it
+ * in physical mode, so a logical-mode request would silently run as physical.
+ * Returns the error message, or `null` when the combination is allowed
+ * (`auto` with the mode unset or `physical`, or any manual pairs).
+ */
+export function autoPairModeError(
+  qubitPairs: string | undefined,
+  qubitMode: string | undefined,
+): string | null {
+  const auto = (qubitPairs ?? '').trim().toLowerCase() === AUTO_PAIR;
+  const logical = (qubitMode ?? '').trim().toLowerCase() === 'logical';
+  if (!auto || !logical) return null;
+  return (
+    'BELL_QUBIT_PAIRS=auto is for physical mode only and cannot be combined with ' +
+    'BELL_QUBIT_MODE=logical. To measure in logical mode, specify the pairs manually ' +
+    '(e.g. BELL_QUBIT_PAIRS=0-1).'
+  );
+}
 
 /** A coupling chosen from `device_info.couplings`. */
 export interface BestCoupling {

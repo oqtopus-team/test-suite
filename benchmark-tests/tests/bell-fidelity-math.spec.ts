@@ -9,13 +9,39 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
+  aggregateBellResults,
+  buildPairResult,
+  MAPPING_NOT_CONFIRMED,
+  recordBellResult,
+  recordBellRun,
+  type BellResult,
+} from '../helpers/bell-results';
+import {
+  autoPairModeError,
   BELL_BASES,
   bellCircuit,
+  bellTranspilerInfo,
   combineBasisMappings,
   bellStateFidelity,
+  DEFAULT_LOGICAL_OPTIMIZATION_LEVEL,
   invalidCounts,
+  evaluatePair,
+  LOGICAL_SEED_TRANSPILER,
+  logicalTranspilerInfo,
+  mitigationInfo,
+  mitigationRawCounts,
   parityExpectation,
+  parseBellMitigation,
+  parseOptimizationLevel,
+  partialVariants,
+  scoreVariant,
+  usesLogicalTranspiler,
+  verdictVariant,
+  type VariantCounts,
   type BellBasis,
   type QubitPair,
 } from '../helpers/bell-fidelity';
@@ -197,5 +223,280 @@ test.describe('Bell fidelity math (unit)', () => {
       expect(() => parityExpectation(bad as Record<string, number>)).toThrow();
     }
     expect(invalidCounts({ '00': 1, '11': 1 })).toBeNull();
+  });
+
+  test('logical mode sends an explicit qiskit optimization level (not the trivial-layout default)', () => {
+    expect(DEFAULT_LOGICAL_OPTIMIZATION_LEVEL).toBeGreaterThanOrEqual(2);
+    expect(parseOptimizationLevel(undefined)).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    expect(parseOptimizationLevel('  ')).toEqual({ level: DEFAULT_LOGICAL_OPTIMIZATION_LEVEL });
+    for (const v of ['0', '1', '2', '3', ' 3 ']) {
+      expect(parseOptimizationLevel(v)).toEqual({ level: Number(v.trim()) });
+    }
+    for (const v of ['4', '-1', '1.5', 'high']) {
+      expect(parseOptimizationLevel(v).error).toContain('BELL_OPTIMIZATION_LEVEL');
+    }
+    expect(logicalTranspilerInfo(2)).toEqual({
+      transpiler_lib: 'qiskit',
+      transpiler_options: { optimization_level: 2, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+    });
+  });
+
+  test('transpiler_info: explicit qiskit level only for logical mode on a real device', () => {
+    // Real device, logical: qiskit with the level and a fixed seed.
+    expect(usesLogicalTranspiler('logical', 'anemone')).toBe(true);
+    expect(bellTranspilerInfo('logical', 'anemone', 2)).toEqual({
+      transpiler_lib: 'qiskit',
+      transpiler_options: { optimization_level: 2, seed_transpiler: LOGICAL_SEED_TRANSPILER },
+    });
+    expect(bellTranspilerInfo('logical', 'anemone', 3)).toEqual(logicalTranspilerInfo(3));
+    // Real device, physical: untranspiled, as before.
+    expect(usesLogicalTranspiler('physical', 'anemone')).toBe(false);
+    expect(bellTranspilerInfo('physical', 'anemone', null)).toEqual({ transpiler_lib: null });
+    // qulacs keeps `{}` in either mode, whatever level is configured.
+    expect(usesLogicalTranspiler('logical', 'qulacs')).toBe(false);
+    expect(bellTranspilerInfo('logical', 'qulacs', null)).toEqual({});
+    expect(bellTranspilerInfo('logical', 'qulacs', 2)).toEqual({});
+    expect(bellTranspilerInfo('physical', 'qulacs', null)).toEqual({});
+  });
+
+  test('logical mode on a real device (requireAll): a missing basis mapping fails the pair', () => {
+    const m = [{ logical: 0, physical: 2 }, { logical: 1, physical: 3 }];
+    // All three present and equal → mapping, no error.
+    const full = combineBasisMappings({ ZZ: m, XX: m, YY: m }, { requireAll: true });
+    expect(full.mapping).toEqual(m);
+    expect(full.incomplete).toBeUndefined();
+    expect(full.mismatch).toBeUndefined();
+    // One basis missing → incomplete, naming it; no mapping.
+    const partial = combineBasisMappings({ ZZ: m, XX: undefined, YY: m }, { requireAll: true });
+    expect(partial.mapping).toBeUndefined();
+    expect(partial.mismatch).toBeUndefined();
+    expect(partial.incomplete).toContain('no qubit mapping for XX');
+    expect(partial.incomplete).toContain('ZZ: 2-3, XX: unknown, YY: 2-3');
+    // All missing → incomplete.
+    expect(combineBasisMappings({}, { requireAll: true }).incomplete).toContain('ZZ, XX, YY');
+    // A disagreement is still reported as a mismatch.
+    const other = [{ logical: 0, physical: 5 }, { logical: 1, physical: 6 }];
+    const mixed = combineBasisMappings({ ZZ: m, XX: other, YY: undefined }, { requireAll: true });
+    expect(mixed.mismatch).toContain('ZZ: 2-3, XX: 5-6, YY: unknown');
+    expect(mixed.mapping).toBeUndefined();
+    // Without requireAll (qulacs), a partial mapping stays "unknown", not an error.
+    expect(combineBasisMappings({ ZZ: m, XX: undefined, YY: m }).incomplete).toBeUndefined();
+  });
+
+  test('auto pair selection is physical-only: auto + logical is a setup error', () => {
+    // auto + logical → error naming both settings and the manual alternative.
+    for (const [pairs, mode] of [['auto', 'logical'], [' AUTO ', ' Logical ']]) {
+      const err = autoPairModeError(pairs, mode);
+      expect(err).toContain('BELL_QUBIT_PAIRS=auto');
+      expect(err).toContain('BELL_QUBIT_MODE=logical');
+      expect(err).toContain('manually');
+    }
+    // auto with the mode unset (or empty) or physical → allowed, as before.
+    expect(autoPairModeError('auto', undefined)).toBeNull();
+    expect(autoPairModeError('auto', '')).toBeNull();
+    expect(autoPairModeError('auto', 'physical')).toBeNull();
+    // Manual pairs with logical (or physical) → allowed.
+    expect(autoPairModeError('0-1', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1,2-3', 'logical')).toBeNull();
+    expect(autoPairModeError('0-1', 'physical')).toBeNull();
+    // Spec not enabled (pairs unset) → nothing to reject.
+    expect(autoPairModeError(undefined, 'logical')).toBeNull();
+  });
+
+  test('BELL_MITIGATION: default both, case-insensitive, unknown rejected', () => {
+    expect(parseBellMitigation(undefined)).toBe('both');
+    expect(parseBellMitigation('  ')).toBe('both');
+    expect(parseBellMitigation('NONE')).toBe('none');
+    expect(parseBellMitigation('pseudo_inverse')).toBe('pseudo_inverse');
+    expect(parseBellMitigation('all')).toBeNull();
+    expect(mitigationInfo('none')).toEqual({});
+    expect(mitigationInfo('both')).toEqual({ ro_error_mitigation: 'pseudo_inverse' });
+    expect(mitigationInfo('pseudo_inverse')).toEqual({ ro_error_mitigation: 'pseudo_inverse' });
+    expect(verdictVariant('both')).toBe('raw');
+    expect(verdictVariant('none')).toBe('raw');
+    expect(verdictVariant('pseudo_inverse')).toBe('mitigated');
+  });
+
+  test('raw counts are read from the mitigation details of the result', () => {
+    const raw = { '00': 475, '11': 430, '01': 48, '10': 47 };
+    const result = {
+      sampling: { counts: { '00': 524, '11': 474, '01': 0 } },
+      mitigation: { details: { ro_error_mitigation: { method: 'local_readout_mitigation', raw_counts: raw } } },
+    };
+    expect(mitigationRawCounts(result)).toEqual(raw);
+    expect(mitigationRawCounts({ sampling: { counts: { '00': 1 } } })).toBeUndefined();
+    expect(mitigationRawCounts({ sampling: {}, mitigation: null })).toBeUndefined();
+    expect(mitigationRawCounts(null)).toBeUndefined();
+  });
+
+  test('a variant is scored from its counts per basis', () => {
+    const v = scoreVariant({ ZZ: { '00': 50, '11': 50 }, XX: { '00': 50, '11': 50 }, YY: { '01': 50, '10': 50 } }, 0.5);
+    expect(v.error).toBeUndefined();
+    expect(v.expectations).toEqual({ zz: 1, xx: 1, yy: -1 });
+    expect(v.fidelity).toBe(1);
+    expect(v.pass).toBe(true);
+
+    const missing = scoreVariant({ ZZ: { '00': 1 } }, 0.5);
+    expect(missing.fidelity).toBeNull();
+    expect(missing.pass).toBeNull();
+    expect(missing.error).toBe('no counts for XX, YY');
+
+    const bad = scoreVariant({ ZZ: { '00': 1 }, XX: { '00': -1 }, YY: { '01': 1 } }, 0.5);
+    expect(bad.fidelity).toBeNull();
+    expect(bad.error).toContain('XX: invalid sampling counts');
+  });
+
+  // Raw F = 0.25 (maximally mixed), mitigated F = 1 (ideal |Φ+⟩).
+  const MIXED = { '00': 25, '01': 25, '10': 25, '11': 25 };
+  const IDEAL = {
+    ZZ: { '00': 50, '11': 50 },
+    XX: { '00': 50, '11': 50 },
+    YY: { '01': 50, '10': 50 },
+  };
+  const counts = (): VariantCounts => ({
+    raw: { ZZ: MIXED, XX: MIXED, YY: MIXED },
+    mitigated: { ...IDEAL },
+  });
+
+  test('pair fields are always raw; each variant has its own pass', () => {
+    for (const mode of ['both', 'pseudo_inverse'] as const) {
+      const ev = evaluatePair(mode, counts(), 0.5);
+      expect(ev.errors).toEqual([]);
+      expect(ev.fidelity).toBe(0.25);
+      expect(ev.expectations).toEqual({ zz: 0, xx: 0, yy: 0 });
+      expect(ev.pass).toBe(false);
+      expect(ev.raw?.pass).toBe(false);
+      expect(ev.mitigated?.fidelity).toBe(1);
+      expect(ev.mitigated?.pass).toBe(true);
+    }
+    expect(evaluatePair('both', counts(), 0.5).verdict).toBe('raw');
+    expect(evaluatePair('pseudo_inverse', counts(), 0.5).verdict).toBe('mitigated');
+
+    const none = evaluatePair('none', { raw: { ...IDEAL }, mitigated: {} }, 0.5);
+    expect(none.errors).toEqual([]);
+    expect(none.fidelity).toBe(1);
+    expect(none.pass).toBe(true);
+    expect(none.mitigated).toBeNull();
+
+    // pseudo_inverse on an engine without mitigation details: raw is null and
+    // the pair fields have no value, but the pair does not fail.
+    const noRaw = evaluatePair('pseudo_inverse', { raw: {}, mitigated: { ...IDEAL } }, 0.5);
+    expect(noRaw.errors).toEqual([]);
+    expect(noRaw.raw).toBeNull();
+    expect(noRaw.fidelity).toBeNull();
+    expect(noRaw.pass).toBe(false);
+    expect(noRaw.mitigated?.pass).toBe(true);
+  });
+
+  test('both: a variant that cannot be computed is an error, whatever the threshold', () => {
+    const noMitigated = counts();
+    delete noMitigated.mitigated.XX;
+    const a = evaluatePair('both', noMitigated, 0);
+    expect(a.errors).toEqual(['mitigated: no counts for XX']);
+    expect(a.mitigated?.fidelity).toBeNull();
+    expect(a.raw?.pass).toBe(true);
+
+    const a2 = evaluatePair('both', { raw: counts().raw, mitigated: {} }, 0);
+    expect(a2.errors).toEqual(['mitigated: no counts for ZZ, XX, YY']);
+
+    const noRaw = evaluatePair('both', { raw: {}, mitigated: { ...IDEAL } }, 0);
+    expect(noRaw.errors).toHaveLength(1);
+    expect(noRaw.errors[0]).toContain('raw: no counts for ZZ, XX, YY');
+    expect(noRaw.errors[0]).toContain('BELL_MITIGATION=none');
+
+    const badMitigated = counts();
+    badMitigated.mitigated.YY = { '01': -3 };
+    expect(evaluatePair('both', badMitigated, 0).errors[0]).toContain('mitigated: YY: invalid sampling counts');
+
+    // Only the variants the mode needs are checked.
+    expect(evaluatePair('none', { raw: counts().raw, mitigated: {} }, 0).errors).toEqual([]);
+    expect(evaluatePair('pseudo_inverse', { raw: { ZZ: MIXED }, mitigated: { ...IDEAL } }, 0).errors).toEqual([]);
+    expect(evaluatePair('pseudo_inverse', { raw: counts().raw, mitigated: {} }, 0).errors).toEqual([
+      'mitigated: no counts for ZZ, XX, YY',
+    ]);
+  });
+
+  test('an attempt that stops early keeps both keys, null when nothing was obtained', () => {
+    expect(partialVariants({ raw: {}, mitigated: {} }, 0.5)).toEqual({ raw: null, mitigated: null });
+    const partial = partialVariants({ raw: { ZZ: MIXED }, mitigated: {} }, 0.5);
+    expect(Object.keys(partial).sort()).toEqual(['mitigated', 'raw']);
+    expect(partial.mitigated).toBeNull();
+    expect(partial.raw?.fidelity).toBeNull();
+    expect(partial.raw?.pass).toBeNull();
+    expect(partial.raw?.counts).toEqual({ ZZ: MIXED });
+    expect(partial.raw?.error).toBe('no counts for XX, YY');
+  });
+
+  /**
+   * Record one evaluated pair into a temporary results directory and return
+   * the pair entry of the generated `bell-fidelity.json`.
+   */
+  function generatedPair(
+    vc: VariantCounts,
+    { mismatch = false, extraErrors = [] as string[] } = {},
+  ): BellResult {
+    const dir = mkdtempSync(join(tmpdir(), 'bell-results-'));
+    try {
+      recordBellRun(
+        {
+          device: 'mock', qubit_mode: 'logical', pair_selection: 'manual (0-1)', pairs: ['0-1'],
+          shots: 100, mitigation: 'both', verdict: 'raw', selected: null, setup_error: null,
+          pair_error: null, skip_reason: null, available_pairs: [], topology: null,
+        },
+        dir,
+      );
+      const ev = evaluatePair('both', vc, 0.5);
+      const errors = [...ev.errors, ...extraErrors];
+      recordBellResult(
+        buildPairResult({
+          pair: '0-1', physical_pair: null, shots: 100, threshold: 0.5, mitigation: 'both',
+          ev, errors, mismatch, bases: {}, retry: 0,
+        }),
+        dir,
+      );
+      aggregateBellResults(dir);
+      const json = JSON.parse(readFileSync(join(dir, 'bell-fidelity.json'), 'utf-8'));
+      return json.results[0] as BellResult;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('JSON: pair fields keep a valid raw result when mitigated counts are missing', () => {
+    // both, raw F = 1.00 (threshold 0.50), mitigated XX counts missing.
+    const r = generatedPair({ raw: { ...IDEAL }, mitigated: { ZZ: IDEAL.ZZ, YY: IDEAL.YY } });
+    expect(r.error).toBe('mitigated: no counts for XX');
+    expect(r.fidelity).toBe(1);
+    expect(r.expectations).toEqual({ zz: 1, xx: 1, yy: -1 });
+    expect(r.pass).toBe(true);
+    expect(r.raw?.pass).toBe(true);
+    expect(r.mitigated?.fidelity).toBeNull();
+    expect(r.mitigated?.pass).toBeNull();
+    expect(r.mitigated?.error).toBe('no counts for XX');
+  });
+
+  test('JSON: a physical mapping mismatch leaves the pair fields empty and pass false', () => {
+    const mismatch = 'bases ran on different physical pairs: ZZ: 1-2, XX: 4-5, YY: 1-2';
+    const r = generatedPair({ raw: { ...IDEAL }, mitigated: { ...IDEAL } }, { mismatch: true, extraErrors: [mismatch] });
+    expect(r.error).toBe(mismatch);
+    expect(r.fidelity).toBeNull();
+    expect(r.expectations).toBeNull();
+    expect(r.pass).toBe(false);
+    // Neither variant is scored either; counts are kept.
+    for (const name of ['raw', 'mitigated'] as const) {
+      expect(r[name]?.fidelity).toBeNull();
+      expect(r[name]?.expectations).toBeNull();
+      expect(r[name]?.pass).toBeNull();
+      expect(r[name]?.error).toBe(MAPPING_NOT_CONFIRMED);
+      expect(r[name]?.counts).toEqual(IDEAL);
+    }
+  });
+
+  test('JSON: a pair without errors has no error key and raw pair fields', () => {
+    const r = generatedPair({ raw: { ZZ: MIXED, XX: MIXED, YY: MIXED }, mitigated: { ...IDEAL } });
+    expect('error' in r).toBe(false);
+    expect(r.fidelity).toBe(0.25);
+    expect(r.pass).toBe(false);
+    expect(r.mitigated?.pass).toBe(true);
   });
 });

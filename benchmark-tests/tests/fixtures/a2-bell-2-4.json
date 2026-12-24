@@ -1,0 +1,68 @@
+{
+  "source": {
+    "description": "A-II, physical pair 2-4 (control 2, target 4), BELL_MITIGATION=both, 100 shots per basis. Mitigated counts are the sampling counts the engine returned (final attempt); the engine did not return raw_counts, so raw counts are synthesized: the normalised mitigated distribution is pushed through the product of the per-qubit readout confusion matrices and rounded to 100 shots (largest remainder).",
+    "run": "https://github.com/qiqb-oqtopus/test-runner-riken/actions/runs/49469790553/job/152287058040",
+    "measured_at": "2026-12-15T05:20Z",
+    "readout_calibration": "check-device ranking of https://github.com/qiqb-oqtopus/test-runner-riken/actions/runs/49470528633 (2026-12-15T05:23Z)",
+    "bit_order": "labels are c[1]c[0]; c[0] = control (qubit 2), c[1] = target (qubit 4)"
+  },
+  "device_id": "A-II",
+  "pair": [
+    2,
+    4
+  ],
+  "shots": 100,
+  "readout_errors": {
+    "2": {
+      "prob_meas1_prep0": 0.194,
+      "prob_meas0_prep1": 0.243
+    },
+    "4": {
+      "prob_meas1_prep0": 0.19,
+      "prob_meas0_prep1": 0.19
+    }
+  },
+  "bases": {
+    "ZZ": {
+      "job_id": "06b20ce0-7509-787a-8000-a531ade83b17",
+      "mitigated_counts": {
+        "11": 50,
+        "00": 49
+      },
+      "raw_counts": {
+        "00": 35,
+        "01": 15,
+        "10": 17,
+        "11": 33
+      }
+    },
+    "XX": {
+      "job_id": "06b20ce1-9add-75fa-8000-9fb66e95330e",
+      "mitigated_counts": {
+        "10": 3,
+        "11": 46,
+        "01": 11,
+        "00": 38
+      },
+      "raw_counts": {
+        "00": 30,
+        "01": 20,
+        "10": 18,
+        "11": 32
+      }
+    },
+    "YY": {
+      "job_id": "06b20ce2-614a-79a2-8000-2a6d94432660",
+      "mitigated_counts": {
+        "10": 53,
+        "01": 46
+      },
+      "raw_counts": {
+        "00": 17,
+        "01": 31,
+        "10": 37,
+        "11": 15
+      }
+    }
+  }
+}
