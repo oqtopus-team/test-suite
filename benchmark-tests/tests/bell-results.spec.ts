@@ -118,4 +118,34 @@ test.describe('renderSummary pair labels', () => {
       expect(summary).not.toContain('unknown');
     });
   }
+
+  // With readout error mitigation (#133) the tables get one row per variant;
+  // the pair columns follow the same rule.
+  const withMitigation = (r: BellResult): BellResult => ({
+    ...r,
+    mitigation: 'both',
+    verdict: 'raw',
+    raw: { fidelity: 0.58, expectations: r.expectations, pass: true, counts: { ZZ: r.bases.ZZ?.counts } },
+    mitigated: { fidelity: 0.9, expectations: { zz: 0.9, xx: 0.8, yy: -0.9 }, pass: true, counts: { ZZ: { '00': 50, '11': 50 } } },
+  });
+
+  test('mitigation rows keep the logical / physical pair columns', () => {
+    const logical = renderSummary({ ...run('logical'), mitigation: 'both', verdict: 'raw' }, [withMitigation(result('7-8'))]);
+    const [head, rawRow, mitRow] = table(logical, '| Logical Pair (requested) |');
+    expect(cells(head).slice(0, 4)).toEqual(['Logical Pair (requested)', 'Physical Pair (measured)', 'Readout Mitigation', 'Fidelity F']);
+    expect(cells(rawRow).slice(0, 4)).toEqual(['2-3', '7-8', 'none (raw) — verdict', '0.5800']);
+    expect(cells(mitRow).slice(0, 4)).toEqual(['2-3', '7-8', 'pseudo_inverse', '0.9000']);
+    const [countsHead, countsRaw, countsMit] = table(logical, '| Logical Pair (requested) | Readout Mitigation | ZZ |');
+    expect(cells(countsHead)).toEqual(['Logical Pair (requested)', 'Readout Mitigation', 'ZZ', 'XX', 'YY']);
+    expect(cells(countsRaw).slice(0, 2)).toEqual(['2-3', 'none (raw)']);
+    expect(cells(countsMit).slice(0, 3)).toEqual(['2-3', 'pseudo_inverse', '00: 50, 11: 50']);
+
+    const physical = renderSummary({ ...run('physical'), mitigation: 'both', verdict: 'raw' }, [withMitigation(result('2-3'))]);
+    const [pHead, pRaw, pMit] = table(physical, '| Physical Pair |');
+    expect(cells(pHead).slice(0, 3)).toEqual(['Physical Pair', 'Readout Mitigation', 'Fidelity F']);
+    expect(cells(pRaw).slice(0, 3)).toEqual(['2-3', 'none (raw) — verdict', '0.5800']);
+    expect(cells(pMit).slice(0, 3)).toEqual(['2-3', 'pseudo_inverse', '0.9000']);
+    expect(physical).not.toContain('Logical');
+    expect(physical).not.toContain('Logical Qubit Pair');
+  });
 });
