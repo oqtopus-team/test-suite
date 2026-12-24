@@ -35,6 +35,9 @@ on:
   workflow_dispatch:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   run-e2e-test:
     if: github.actor != 'dependabot[bot]'
